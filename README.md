@@ -4,6 +4,50 @@ Build. Explain. Predict. Repeat.
 
 A full-stack no-code machine learning platform: upload data, preprocess, train models, evaluate, explain, and deploy — all via a browser.
 
+## Iris classification example
+
+The [bundled Iris dataset](data/samples/iris.csv) contains 150 flowers across three species. This example predicts the species from four sepal and petal measurements.
+
+| Setting | Value |
+| --- | --- |
+| Model | Random forest with 100 trees |
+| Train/test split | 120 training samples and 30 held-out samples, stratified by species |
+| Random seed | 42 for the split and model |
+| Test accuracy | **90%** (27 of 30 predictions correct) |
+
+![Global SHAP importance for Iris classification, with petal width and petal length ranking above the sepal measurements](docs/images/iris-shap-importance.png)
+
+The chart uses MLForge’s SHAP calculation on the held-out samples. Petal width and petal length had the largest mean absolute SHAP values, averaged across the test set and all three species.
+
+<details>
+<summary>Reproduce the accuracy and SHAP values</summary>
+
+Run this from the repository root with the dependencies in `requirements.txt` installed.
+
+```python
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+
+from ml_engine.evaluation.explainability import compute_shap
+from ml_engine.evaluation.metrics import compute_metrics
+
+data = pd.read_csv("data/samples/iris.csv")
+X = data.drop(columns="target_name")
+encoder = LabelEncoder()
+y = encoder.fit_transform(data["target_name"])
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+model = RandomForestClassifier(n_estimators=100, random_state=42).fit(X_train, y_train)
+metrics = compute_metrics(model, X_test, y_test, "classification", label_encoder=encoder)
+importance = compute_shap(model, X_test, "random_forest", "classification")
+print(metrics["accuracy"], importance["global_importance"])
+```
+
+</details>
+
 ---
 
 ## 🗂️ Project Structure

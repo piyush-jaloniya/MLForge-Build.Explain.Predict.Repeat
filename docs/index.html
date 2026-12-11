@@ -183,32 +183,56 @@
       <div class="section-intro">
         <p class="eyebrow">The workbench in action</p>
         <h2 id="screenshots-title">Screenshots from the Iris workflow</h2>
-        <p>Follow the same Iris dataset from visual exploration to a saved model’s prediction. Select any screenshot to view it at full size.</p>
+        <p>Follow the same Iris dataset from visual exploration to a saved model’s prediction. Select a screenshot to open the viewer. Use the arrows or swipe to browse.</p>
       </div>
       <div class="screenshot-grid">
         <figure class="screenshot-card">
-          <a href="./images/screenshots/iris-explore.jpg" aria-label="View explore the dataset screenshot at full size">
-            <img src="./images/screenshots/iris-explore.jpg" alt="Plotly scatter plot of petal length and width, with separate colors for setosa, versicolor, and virginica." width="1280" height="720" loading="lazy" decoding="async">
+          <a href="./images/screenshots/iris-explore.jpg" aria-label="Enlarge screenshot: Explore the dataset">
+            <img src="./images/screenshots/iris-explore.jpg" alt="Plotly scatter plot of petal length and width colored by Iris species." width="1920" height="1061" loading="lazy" decoding="async">
           </a>
           <figcaption><h3>Explore the dataset</h3><p>A scatter plot of Iris petal length and width, colored by species.</p></figcaption>
         </figure>
         <figure class="screenshot-card">
-          <a href="./images/screenshots/iris-metrics.jpg" aria-label="View evaluate the model screenshot at full size">
-            <img src="./images/screenshots/iris-metrics.jpg" alt="MLForge Metrics dashboard with separate cards for 90% held-out accuracy and 95% mean training CV accuracy." width="1280" height="720" loading="lazy" decoding="async">
+          <a href="./images/screenshots/iris-preprocess.jpg" aria-label="Enlarge screenshot: Prepare features">
+            <img src="./images/screenshots/iris-preprocess.jpg" alt="Preprocessing workspace with imputation, encoding, and scaling controls next to an Iris table preview." width="1920" height="1061" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Prepare features</h3><p>Choose which Iris columns to transform and preview the table while setting up preprocessing.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-metrics.jpg" aria-label="Enlarge screenshot: Evaluate the model">
+            <img src="./images/screenshots/iris-metrics.jpg" alt="Metrics dashboard showing 90% held-out accuracy and 95% mean training CV accuracy." width="1920" height="1061" loading="lazy" decoding="async">
           </a>
           <figcaption><h3>Evaluate the model</h3><p>The Random Forest scored 90% on the holdout and averaged 95% across five training CV folds.</p></figcaption>
         </figure>
         <figure class="screenshot-card">
-          <a href="./images/screenshots/iris-shap-waterfall.jpg" aria-label="View explain one held-out result screenshot at full size">
-            <img src="./images/screenshots/iris-shap-waterfall.jpg" alt="MLForge SHAP waterfall showing the baseline and contributions from the four Iris measurements." width="1280" height="720" loading="lazy" decoding="async">
+          <a href="./images/screenshots/iris-compare.jpg" aria-label="Enlarge screenshot: Compare models">
+            <img src="./images/screenshots/iris-compare.jpg" alt="Comparison leaderboard showing held-out scores for three Iris models." width="1920" height="1061" loading="lazy" decoding="async">
           </a>
-          <figcaption><h3>Explain one held-out result</h3><p>A SHAP waterfall shows how each measurement moves the model output from its baseline for one flower.</p></figcaption>
+          <figcaption><h3>Compare models</h3><p>Gradient Boosting, Logistic Regression, and Random Forest evaluated on the same held-out Iris rows.</p></figcaption>
         </figure>
         <figure class="screenshot-card">
-          <a href="./images/screenshots/iris-prediction.jpg" aria-label="View predict from raw inputs screenshot at full size">
-            <img src="./images/screenshots/iris-prediction.jpg" alt="MLForge Predict page displaying the four raw feature inputs and the predicted class, setosa." width="1280" height="720" loading="lazy" decoding="async">
+          <a href="./images/screenshots/iris-shap-waterfall.jpg" aria-label="Enlarge screenshot: Explain a held-out result">
+            <img src="./images/screenshots/iris-shap-waterfall.jpg" alt="SHAP waterfall with the baseline and contributions from the four Iris measurements." width="1920" height="1061" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Explain a held-out result</h3><p>A SHAP waterfall shows how each measurement moves the model output from its baseline for one flower.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-ai-assistant.jpg" aria-label="Enlarge screenshot: Interpret metrics with the AI Assistant">
+            <img src="./images/screenshots/iris-ai-assistant.jpg" alt="MLForge AI Assistant with the Iris workspace context and the generated Metrics Interpretation." width="1920" height="1061" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Interpret metrics with the AI Assistant</h3><p>The assistant uses the selected Iris run to explain training cross-validation and held-out accuracy separately.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-prediction.jpg" aria-label="Enlarge screenshot: Predict from raw inputs">
+            <img src="./images/screenshots/iris-prediction.jpg" alt="Prediction form with four raw measurements and the result setosa." width="1920" height="1061" loading="lazy" decoding="async">
           </a>
           <figcaption><h3>Predict from raw inputs</h3><p>The saved Random Forest predicts setosa from four measurements entered in the browser.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-auto-report.jpg" aria-label="Enlarge screenshot: Generate an experiment report">
+            <img src="./images/screenshots/iris-auto-report.jpg" alt="MLForge Auto Report with the Iris run summary, training cross-validation, and held-out evaluation." width="1920" height="1061" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Generate an experiment report</h3><p>Auto Report turns the saved split, training CV scores, and holdout metrics into a readable experiment record.</p></figcaption>
         </figure>
       </div>
     </section>
@@ -274,5 +298,27 @@ docker compose up --build</code></pre>
       <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat">Project repository <span aria-hidden="true">↗</span></a>
     </div>
   </footer>
+  <dialog id="screenshot-viewer" class="screenshot-viewer" aria-labelledby="viewer-title" aria-describedby="viewer-caption">
+    <div class="viewer-panel">
+      <header class="viewer-header">
+        <h2 id="viewer-title">Iris workflow screenshot</h2>
+        <button type="button" class="viewer-close" aria-label="Close screenshot viewer" autofocus>×</button>
+      </header>
+      <div class="viewer-stage" role="region" aria-label="Screenshot" tabindex="0">
+        <img class="viewer-image" alt="" draggable="false" hidden>
+        <p class="viewer-status" role="status"></p>
+      </div>
+      <footer class="viewer-footer">
+        <p id="viewer-caption"></p>
+        <div class="viewer-controls">
+          <button type="button" class="viewer-prev" aria-label="Previous screenshot">←</button>
+          <span class="viewer-counter" aria-live="polite" aria-atomic="true"></span>
+          <button type="button" class="viewer-next" aria-label="Next screenshot">→</button>
+          <button type="button" class="viewer-zoom" aria-pressed="false">Zoom to full size</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+  <script src="./gallery.js" defer></script>
 </body>
 </html>

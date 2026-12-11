@@ -4,18 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Explore MLForge, a browser-based machine learning workbench, through a reproducible Iris classification and SHAP example.">
-  <meta name="theme-color" content="#111d19">
+  <meta name="theme-color" content="#020617">
   <title>MLForge | Build. Explain. Predict. Repeat.</title>
+  <link rel="icon" href="./images/mlforge.ico">
   <link rel="stylesheet" href="./showcase.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <nav class="shell nav" aria-label="Main navigation">
-      <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">⌁</span> MLForge</a>
+      <a class="brand" href="./"><img class="brand-icon" src="./images/mlforge.ico" alt="" width="36" height="36"> MLForge</a>
       <div class="nav-links">
         <a href="#features">Features</a>
         <a href="#architecture">Architecture</a>
+        <a href="#screenshots">Screenshots</a>
         <a href="#iris">Iris example</a>
         <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat">GitHub <span aria-hidden="true">↗</span></a>
       </div>
@@ -174,6 +176,40 @@
           </ol>
           <p>Download the <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/blob/main/data/samples/iris.csv">bundled Iris data</a> or see the <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat#iris-classification-example">exact reproduction code</a>.</p>
         </div>
+      </div>
+    </section>
+
+    <section id="screenshots" class="shell section divided" aria-labelledby="screenshots-title">
+      <div class="section-intro">
+        <p class="eyebrow">The workbench in action</p>
+        <h2 id="screenshots-title">Screenshots from the Iris workflow</h2>
+        <p>Follow the same Iris dataset from visual exploration to a saved model’s prediction. Select any screenshot to view it at full size.</p>
+      </div>
+      <div class="screenshot-grid">
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-explore.jpg" aria-label="View explore the dataset screenshot at full size">
+            <img src="./images/screenshots/iris-explore.jpg" alt="Plotly scatter plot of petal length and width, with separate colors for setosa, versicolor, and virginica." width="1280" height="720" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Explore the dataset</h3><p>A scatter plot of Iris petal length and width, colored by species.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-metrics.jpg" aria-label="View evaluate the model screenshot at full size">
+            <img src="./images/screenshots/iris-metrics.jpg" alt="MLForge Metrics dashboard with separate cards for 90% held-out accuracy and 95% mean training CV accuracy." width="1280" height="720" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Evaluate the model</h3><p>The Random Forest scored 90% on the holdout and averaged 95% across five training CV folds.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-shap-waterfall.jpg" aria-label="View explain one held-out result screenshot at full size">
+            <img src="./images/screenshots/iris-shap-waterfall.jpg" alt="MLForge SHAP waterfall showing the baseline and contributions from the four Iris measurements." width="1280" height="720" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Explain one held-out result</h3><p>A SHAP waterfall shows how each measurement moves the model output from its baseline for one flower.</p></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <a href="./images/screenshots/iris-prediction.jpg" aria-label="View predict from raw inputs screenshot at full size">
+            <img src="./images/screenshots/iris-prediction.jpg" alt="MLForge Predict page displaying the four raw feature inputs and the predicted class, setosa." width="1280" height="720" loading="lazy" decoding="async">
+          </a>
+          <figcaption><h3>Predict from raw inputs</h3><p>The saved Random Forest predicts setosa from four measurements entered in the browser.</p></figcaption>
+        </figure>
       </div>
     </section>
 

@@ -4,6 +4,8 @@ Build. Explain. Predict. Repeat.
 
 A browser-based machine learning workbench for preparing tabular data, training and explaining models, and scoring new inputs.
 
+[View the project showcase](https://piyush-jaloniya.github.io/MLForge-Build.Explain.Predict.Repeat/)
+
 ## Iris classification example
 
 The [bundled Iris dataset](data/samples/iris.csv) contains 150 flowers across three species. This example predicts the species from four sepal and petal measurements.

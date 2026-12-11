@@ -8,6 +8,47 @@ A browser-based machine learning workbench for preparing tabular data, training 
 
 The GitHub Pages showcase walks through the Iris experiment in eight screenshots, from exploration and preprocessing to model comparison, SHAP, the AI Assistant, prediction, and Auto Report. Select a screenshot to open the viewer. Browse with the arrow buttons, arrow keys, or a swipe, and use full-size zoom to read details. Run the application locally to train on your own data.
 
+## Screenshots
+
+The Metrics dashboard shows the same Iris run documented below: **95% mean training cross-validation accuracy** and **90% held-out accuracy**.
+
+![MLForge Metrics dashboard showing the two accuracy scores separately, with export controls](docs/images/screenshots/iris-metrics.jpg)
+
+<details>
+<summary>See the rest of the Iris workflow</summary>
+
+**Visualize.** Explore petal length and width by species.
+
+![Iris scatter plot colored by species](docs/images/screenshots/iris-explore.jpg)
+
+**Preprocess.** Choose transformations and inspect the data preview.
+
+![Preprocessing controls beside an Iris data preview](docs/images/screenshots/iris-preprocess.jpg)
+
+**Compare.** Review three models evaluated on the same held-out rows.
+
+![Model leaderboard comparing Gradient Boosting, Logistic Regression, and Random Forest](docs/images/screenshots/iris-compare.jpg)
+
+**Explain.** See how the four measurements contributed to one held-out prediction.
+
+![SHAP waterfall for an individual Iris prediction](docs/images/screenshots/iris-shap-waterfall.jpg)
+
+**AI Assistant.** Interpret the training cross-validation and held-out scores for the selected run.
+
+![AI Assistant with the Iris workspace and metrics interpretation](docs/images/screenshots/iris-ai-assistant.jpg)
+
+**Predict.** Enter the four raw measurements and see the predicted species.
+
+![Prediction form showing a setosa result](docs/images/screenshots/iris-prediction.jpg)
+
+**Auto Report.** Review the saved run’s split, cross-validation scores, and held-out results.
+
+![Auto Report for the Iris random forest run](docs/images/screenshots/iris-auto-report.jpg)
+
+</details>
+
+[Open the interactive screenshot gallery](https://piyush-jaloniya.github.io/MLForge-Build.Explain.Predict.Repeat/#screenshots)
+
 ## Iris classification example
 
 The [bundled Iris dataset](data/samples/iris.csv) contains 150 flowers across three species. This example predicts the species from four sepal and petal measurements.

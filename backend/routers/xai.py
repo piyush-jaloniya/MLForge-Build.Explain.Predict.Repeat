@@ -1,123 +1,77 @@
-"""
-backend/routers/xai.py
-Endpoints: /shap/{run_id}, /permutation/{run_id}, /charts/{run_id}
-"""
-from __future__ import annotations
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parents[2]))
+"""Explain model outputs using the run's saved evaluation data."""
+from fastapi import APIRouter, HTTPException, Query
 
-import asyncio
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import List, Optional
-
-from ml_engine.models.registry import registry
-from ml_engine.evaluation.explainability import compute_shap, compute_permutation_importance
-from backend.session_store import session_store
+from backend.routers.predict import completed_run
+from ml_engine.evaluation.explainability import compute_permutation_importance, compute_shap
+from ml_engine.models.artifact import model_for_run, read_artifact
+from ml_engine.visualizations.charts import shap_beeswarm_chart, shap_waterfall_chart
 
 router = APIRouter(prefix="/api/xai", tags=["explainability"])
 
 
-def _get_X(run_id: str, session_id: str):
-    """Get the feature matrix for the run's session."""
-    import pandas as pd
-    rec = registry.get(run_id)
-    if not rec or rec.status != "complete":
-        raise HTTPException(404, "Run not found or not complete")
+def evaluation_data(run_id, session_id=None):
+    rec = completed_run(run_id, session_id)
+    if not rec.evaluation_path:
+        raise HTTPException(409, "Retrain this model to save a reproducible holdout.")
+    return rec, model_for_run(rec), read_artifact(rec.evaluation_path)
 
-    sess = session_store.get(session_id)
-    if not sess or sess.current_df is None:
-        raise HTTPException(404, "Session not found")
 
-    df = sess.current_df
-    feat_cols = rec.feature_cols
-    missing = [c for c in feat_cols if c not in df.columns]
-    if missing:
-        raise HTTPException(400, f"Feature columns missing from current dataset: {missing}")
-
-    X = df[feat_cols].fillna(0).astype(float)
-    y = df[rec.target_col]
-    return rec, X, y
+def explain_run(rec, model, frame, background, class_index=None, max_samples=150):
+    if class_index is not None and (
+        rec.task_type != "classification" or class_index < 0 or class_index >= len(model.classes_)
+    ):
+        raise HTTPException(400, "The selected class is unavailable.")
+    if rec.task_type == "classification" and class_index is None:
+        class_index = list(model.classes_).index(model.predict(frame.iloc[[0]])[0])
+    if hasattr(model, "named_steps"):
+        recipe = model.named_steps["preprocess"]
+        frame, background = recipe.transform(frame), recipe.transform(background)
+        model = model.named_steps["model"]
+    try:
+        result = compute_shap(
+            model, frame, rec.model_name, rec.task_type, max_samples=max_samples,
+            background=background, class_index=class_index,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, f"Cannot explain this model: {exc}") from exc
+    result["class_index"] = class_index
+    result["class_label"] = rec.class_label_map.get(str(class_index))
+    return result
 
 
 @router.get("/shap/{run_id}")
-async def get_shap(run_id: str, session_id: str, max_samples: int = 150):
-    rec, X, _ = _get_X(run_id, session_id)
-    model = rec.model_object
-    if model is None:
-        raise HTTPException(400, "Model object not in memory")
-
-    try:
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: compute_shap(model, X, rec.model_name, rec.task_type, max_samples=max_samples)
-        )
-    except Exception as e:
-        raise HTTPException(500, f"SHAP computation failed: {e}")
-
-    return {"run_id": run_id, **result}
+def get_shap(run_id: str, session_id: str, max_samples: int = Query(150, ge=1, le=200),
+             class_index: int | None = None):
+    rec, model, data = evaluation_data(run_id, session_id)
+    return {"run_id": run_id, **explain_run(rec, model, data["X_test"], data["background"], class_index, max_samples)}
 
 
 @router.get("/permutation/{run_id}")
-async def get_permutation_importance(run_id: str, session_id: str, n_repeats: int = 10):
-    rec, X, y = _get_X(run_id, session_id)
-    model = rec.model_object
-    if model is None:
-        raise HTTPException(400, "Model object not in memory")
-
-    try:
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: compute_permutation_importance(model, X, y, rec.task_type, n_repeats=n_repeats)
-        )
-    except Exception as e:
-        raise HTTPException(500, f"Permutation importance failed: {e}")
-
-    return {"run_id": run_id, **result}
+def get_permutation_importance(run_id: str, session_id: str, n_repeats: int = Query(10, ge=1, le=30)):
+    rec, model, data = evaluation_data(run_id, session_id)
+    importance = compute_permutation_importance(model, data["X_test"], data["y_test"], rec.task_type, n_repeats)
+    return {"run_id": run_id, **importance}
 
 
 @router.get("/charts/{run_id}/shap-beeswarm")
-async def shap_beeswarm_chart(run_id: str, session_id: str):
-    from ml_engine.visualizations.charts import shap_beeswarm_chart as _chart
-    rec, X, _ = _get_X(run_id, session_id)
-    model = rec.model_object
-    if model is None:
-        raise HTTPException(400, "Model not in memory")
-
-    loop = asyncio.get_event_loop()
-    shap_data = await loop.run_in_executor(
-        None,
-        lambda: compute_shap(model, X, rec.model_name, rec.task_type, max_samples=150)
-    )
-    chart = _chart(shap_data["beeswarm"])
-    return {"chart": chart, "run_id": run_id}
+def beeswarm_chart(run_id: str, session_id: str, class_index: int | None = None):
+    result = get_shap(run_id, session_id, 150, class_index)
+    return {"run_id": run_id, "class_label": result["class_label"], "chart": shap_beeswarm_chart(result["beeswarm"])}
 
 
 @router.get("/charts/{run_id}/shap-waterfall")
-async def shap_waterfall_chart(run_id: str, session_id: str):
-    from ml_engine.visualizations.charts import shap_waterfall_chart as _chart
-    rec, X, _ = _get_X(run_id, session_id)
-    model = rec.model_object
-    if model is None:
-        raise HTTPException(400, "Model not in memory")
-
-    loop = asyncio.get_event_loop()
-    shap_data = await loop.run_in_executor(
-        None,
-        lambda: compute_shap(model, X, rec.model_name, rec.task_type, max_samples=150)
-    )
-    local = shap_data["local_shap_sample0"]
-    ev = shap_data["expected_value"]
-
-    # Get prediction for sample 0
-    x0 = X.iloc[[0]]
-    if hasattr(model, "predict_proba"):
-        pred = float(model.predict_proba(x0)[0].max())
-    else:
-        pred = float(model.predict(x0)[0])
-
-    chart = _chart(local, ev, pred)
-    return {"chart": chart, "run_id": run_id}
+def waterfall_chart(run_id: str, session_id: str, row_index: int = Query(0, ge=0),
+                    class_index: int | None = None):
+    rec, model, data = evaluation_data(run_id, session_id)
+    test = data["X_test"]
+    if row_index >= len(test):
+        raise HTTPException(400, f"Choose a holdout row index from 0 to {len(test) - 1}.")
+    frame = test.iloc[[row_index]]
+    result = explain_run(rec, model, frame, data["background"], class_index, 1)
+    chart = shap_waterfall_chart(result["local_shap_sample0"], result["expected_value"], result["model_output"])
+    return {
+        "run_id": run_id, "row_index": row_index, "source_row": int(frame.index[0]),
+        "holdout_size": len(test), "class_label": result["class_label"], "chart": chart,
+        "expected_value": result["expected_value"], "model_output": result["model_output"],
+        "contributions": result["local_shap_sample0"],
+    }

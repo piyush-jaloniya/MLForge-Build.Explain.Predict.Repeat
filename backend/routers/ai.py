@@ -10,10 +10,16 @@ from typing import Any, Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).parents[2]))
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from backend.models.schemas import PreprocessNarrateRequest, ChartNarrateRequest, ChatRequest, ExplainPredRequest, CompareRunsRequest
 
 from backend.session_store import session_store
 from ml_engine.models.registry import registry
+from ml_engine.models.artifact import native_importance, read_artifact
+from ml_engine.evaluation.report import (
+    build_metrics_interpretation, build_report, primary_metric, suggested_checks, validation_summary,
+)
+from backend.routers.predict import comparison_records, completed_run, feature_frame
+from backend.routers.xai import evaluation_data, explain_run
 import ai_services.gemini.service as ai
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -48,7 +54,7 @@ def _column_info(sess) -> List[Dict]:
 # ── Schema understanding ──────────────────────────────────────────────────────
 
 @router.get("/schema/{session_id}")
-async def ai_schema(session_id: str):
+def ai_schema(session_id: str):
     sess = _require_session(session_id)
     col_info = _column_info(sess)
     result = ai.narrate_schema(col_info, sess.filename or "dataset")
@@ -57,16 +63,8 @@ async def ai_schema(session_id: str):
 
 # ── Preprocessing narrator ─────────────────────────────────────────────────────
 
-class PreprocessNarrateRequest(BaseModel):
-    session_id: str
-    step_type: str
-    params: Dict[str, Any] = {}
-    rows_before: int = 0
-    rows_after: int = 0
-    affected_columns: List[str] = []
-
 @router.post("/preprocess-narrate")
-async def narrate_step(req: PreprocessNarrateRequest):
+def narrate_step(req: PreprocessNarrateRequest):
     result = ai.narrate_preprocessing_step(
         req.step_type, req.params, req.rows_before,
         req.rows_after, req.affected_columns
@@ -77,7 +75,7 @@ async def narrate_step(req: PreprocessNarrateRequest):
 # ── Feature suggestions ───────────────────────────────────────────────────────
 
 @router.get("/suggest-features/{session_id}")
-async def ai_suggest_features(session_id: str, target_col: str, task_type: str):
+def ai_suggest_features(session_id: str, target_col: str, task_type: str):
     sess = _require_session(session_id)
     col_info = _column_info(sess)
     result = ai.suggest_features(col_info, task_type, target_col)
@@ -87,7 +85,7 @@ async def ai_suggest_features(session_id: str, target_col: str, task_type: str):
 # ── Model recommendation ──────────────────────────────────────────────────────
 
 @router.get("/recommend-model/{session_id}")
-async def ai_recommend_model(session_id: str, task_type: str, target_col: str):
+def ai_recommend_model(session_id: str, task_type: str, target_col: str):
     sess = _require_session(session_id)
     df = sess.current_df
     col_info = _column_info(sess)
@@ -97,35 +95,33 @@ async def ai_recommend_model(session_id: str, task_type: str, target_col: str):
     return {"recommendation": result["text"], "ok": result["ok"], "error": result["error"]}
 
 
+def _prioritize_run_checks(record, choices):
+    _, cv_mean = validation_summary(record)
+    metric, _, _ = primary_metric(record)
+    selected, error = ai.prioritize_report_checks(record.task_type, choices, cv_mean, record.metrics.get(metric))
+    return [choices[key] for key in selected], error
+
+
 # ── Metrics interpreter ───────────────────────────────────────────────────────
 
 @router.get("/interpret-metrics/{run_id}")
-async def ai_interpret_metrics(run_id: str):
+def ai_interpret_metrics(run_id: str):
     rec = registry.get(run_id)
     if not rec or rec.status != "complete":
         raise HTTPException(404, "Run not found or not complete")
-    fi = {}
-    model = rec.model_object
-    if model and hasattr(model, "feature_importances_"):
-        import numpy as np
-        fi = dict(zip(rec.feature_cols, [float(v) for v in model.feature_importances_]))
-    elif model and hasattr(model, "coef_"):
-        import numpy as np
-        coef = model.coef_
-        if coef.ndim > 1: coef = np.abs(coef).mean(axis=0)
-        fi = dict(zip(rec.feature_cols, [float(v) for v in np.abs(coef)]))
-    result = ai.interpret_metrics(rec.metrics, rec.task_type, rec.model_name, fi)
-    return {"interpretation": result["text"], "ok": result["ok"], "error": result["error"], "model_name": rec.model_name}
+    available = suggested_checks(rec, {})
+    prioritized, ai_error = _prioritize_run_checks(rec, available)
+    next_check = prioritized[0] if prioritized else next(iter(available.values()))
+    return {
+        "interpretation": build_metrics_interpretation(rec, next_check), "ok": True, "error": None,
+        "run_id": run_id, "model_name": rec.model_name, "ai_prioritized": bool(prioritized), "ai_error": ai_error,
+    }
 
 
 # ── Chart narrator ────────────────────────────────────────────────────────────
 
-class ChartNarrateRequest(BaseModel):
-    chart_type: str
-    chart_insights: Dict[str, Any]
-
 @router.post("/narrate-chart")
-async def narrate_chart(req: ChartNarrateRequest):
+def narrate_chart(req: ChartNarrateRequest):
     result = ai.narrate_chart(req.chart_type, req.chart_insights)
     return {"narrative": result["text"], "ok": result["ok"], "error": result["error"]}
 
@@ -133,38 +129,24 @@ async def narrate_chart(req: ChartNarrateRequest):
 # ── Auto-report ────────────────────────────────────────────────────────────────
 
 @router.get("/report/{run_id}")
-async def generate_report(run_id: str, session_id: str):
-    rec = registry.get(run_id)
-    if not rec or rec.status != "complete":
-        raise HTTPException(404, "Run not found or not complete")
-    sess = _require_session(session_id)
-    col_info = _column_info(sess)
-    steps = sess.undo_manager.steps_as_dicts() if sess.undo_manager else []
-    fi = {}
-    model = rec.model_object
-    if model and hasattr(model, "feature_importances_"):
-        fi = dict(zip(rec.feature_cols, [float(v) for v in model.feature_importances_]))
-    df = sess.current_df
-    result = ai.generate_report(
-        filename=sess.filename or "dataset",
-        n_rows=len(df), n_cols=len(df.columns),
-        column_info=col_info, preprocessing_steps=steps,
-        model_name=rec.model_name, task_type=rec.task_type,
-        metrics=rec.metrics, feature_importance=fi,
-    )
-    return {"report": result["text"], "ok": result["ok"], "error": result["error"], "model_name": rec.model_name, "format": "markdown"}
+def generate_report(run_id: str, session_id: str):
+    rec = completed_run(run_id, session_id)
+    artifact = read_artifact(rec.artifact_path)
+    importance = native_importance(rec)
+    available = suggested_checks(rec, importance)
+    prioritized, ai_error = _prioritize_run_checks(rec, available)
+    checks = prioritized or list(available.values())[:3]
+    return {
+        "report": build_report(rec, artifact, importance, checks), "ok": True, "error": None,
+        "run_id": run_id, "model_name": rec.model_name, "format": "markdown",
+        "ai_prioritized": bool(prioritized), "ai_error": ai_error,
+    }
 
 
 # ── Global chat assistant ─────────────────────────────────────────────────────
 
-class ChatRequest(BaseModel):
-    session_id: Optional[str] = None
-    run_id: Optional[str] = None
-    message: str
-    history: List[Dict[str, str]] = []
-
 @router.post("/chat")
-async def ai_chat(req: ChatRequest):
+def ai_chat(req: ChatRequest):
     context: Dict[str, Any] = {}
 
     if req.session_id:
@@ -192,60 +174,37 @@ async def ai_chat(req: ChatRequest):
 
 # ── Prediction explainer ──────────────────────────────────────────────────────
 
-class ExplainPredRequest(BaseModel):
-    session_id: str
-    run_id: str
-    inputs: Dict[str, float]
-    prediction: Any
-    confidence: Optional[float] = None
-
-
-class CompareRunsRequest(BaseModel):
-    run_ids: List[str]
-
 @router.post("/explain-prediction")
-async def explain_prediction(req: ExplainPredRequest):
-    # Try to get SHAP for this sample
-    rec = registry.get(req.run_id)
-    top_shap = None
-    if rec and rec.model_object:
-        try:
-            sess = session_store.get(req.session_id)
-            if sess and sess.current_df is not None:
-                import pandas as pd
-                x = pd.DataFrame([req.inputs])[rec.feature_cols]
-                from ml_engine.evaluation.explainability import compute_shap
-                shap_result = compute_shap(rec.model_object, x, rec.model_name, rec.task_type, max_samples=1)
-                top_shap = shap_result.get("local_shap_sample0", {})
-        except Exception:
-            pass
+def explain_prediction(req: ExplainPredRequest):
+    import pandas as pd
 
-    model_name = rec.model_name if rec else "model"
-    result = ai.explain_prediction(req.inputs, req.prediction, req.confidence, model_name, top_shap)
+    rec, model, data = evaluation_data(req.run_id, req.session_id)
+    frame = feature_frame(rec, pd.DataFrame([req.inputs]))
+    prediction = model.predict(frame)[0]
+    class_index = list(model.classes_).index(prediction) if rec.task_type == "classification" else None
+    confidence = (float(model.predict_proba(frame)[0][class_index])
+                  if class_index is not None and hasattr(model, "predict_proba") else None)
+    attribution = explain_run(rec, model, frame, data["background"], class_index, 1)
+    result = ai.explain_prediction(
+        req.inputs if req.include_inputs else {}, rec.class_label_map.get(str(prediction), str(prediction)),
+        confidence, rec.model_name, attribution["local_shap_sample0"],
+    )
     return {"explanation": result["text"], "ok": result["ok"], "error": result["error"]}
 
 
 @router.post("/compare-runs")
-async def ai_compare_runs(req: CompareRunsRequest):
-    rows: List[Dict[str, Any]] = []
-    for run_id in req.run_ids:
-        rec = registry.get(run_id)
-        if not rec or rec.status != "complete":
-            continue
-        rows.append({
-            "run_id": run_id,
-            "model_name": rec.model_name,
-            "task_type": rec.task_type,
-            "metrics": rec.metrics,
-            "training_time_s": rec.training_time_s,
-        })
+def ai_compare_runs(req: CompareRunsRequest):
+    records = comparison_records(req.run_ids)
+    rows = [{"run_id": rec.run_id, "model_name": rec.model_name,
+             "task_type": rec.task_type, "metrics": rec.metrics,
+             "training_time_s": rec.training_time_s} for rec in records]
 
     if len(rows) < 2:
         raise HTTPException(400, "Need at least two completed runs to compare")
 
     task_type = rows[0]["task_type"]
     primary_metric = "accuracy" if task_type == "classification" else "r2"
-    rows = sorted(rows, key=lambda r: r["metrics"].get(primary_metric, float("-inf")), reverse=True)
+    rows = sorted(rows, key=lambda r: (r["metrics"].get(primary_metric) if r["metrics"].get(primary_metric) is not None else float("-inf")), reverse=True)
     result = ai.compare_runs(rows, primary_metric, task_type)
     return {
         "comparison": result["text"],

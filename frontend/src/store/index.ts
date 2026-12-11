@@ -9,6 +9,7 @@ export interface SessionInfo {
   n_rows: number
   n_cols: number
   column_names: string[]
+  raw_column_names?: string[]
   feature_cols: string[]
   target_col: string | null
   task_type: string | null
@@ -22,6 +23,9 @@ export interface RunInfo {
   task_type: string
   training_time_s: number | null
   primary_metric: number | null
+  evaluation_id?: string | null
+  target_col?: string
+  tracking_error?: string | null
   started_at: string
 }
 
@@ -38,6 +42,8 @@ export interface MetricsData {
   classes: string[] | null
   training_time_s: number | null
   feature_cols: string[]
+  feature_types: Record<string, 'number' | 'text'>
+  evaluation_id?: string
   target_col: string
   params: Record<string, unknown>
 }
@@ -137,7 +143,7 @@ interface UIStore {
   setDarkMode: (v: boolean) => void
   toggleAiDrawer: () => void
   setAiDrawerOpen: (v: boolean) => void
-  notify: (type: UIStore['notification'] extends null ? never : UIStore['notification']['type'], message: string) => void
+  notify: (type: NonNullable<UIStore['notification']>['type'], message: string) => void
   clearNotification: () => void
 }
 

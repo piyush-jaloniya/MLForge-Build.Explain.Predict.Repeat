@@ -35,11 +35,11 @@ def _classification_metrics(model, X_test, y_test,
     }
 
     # Confusion matrix
-    cm = confusion_matrix(y_test, y_pred)
+    cm = confusion_matrix(y_test, y_pred, labels=model.classes_)
     metrics["confusion_matrix"] = cm.tolist()
 
     # Classes
-    classes = le.classes_.tolist() if le is not None else sorted(list(set(y_test.tolist())))
+    classes = le.classes_.tolist() if le is not None else model.classes_.tolist()
     metrics["classes"] = [str(c) for c in classes]
 
     # Probabilities
@@ -60,7 +60,7 @@ def _classification_metrics(model, X_test, y_test,
             else:
                 metrics["auc_roc"] = round(float(
                     roc_auc_score(y_test, y_prob, multi_class="ovr", average="weighted")), 4)
-            metrics["log_loss"] = round(float(log_loss(y_test, y_prob)), 4)
+            metrics["log_loss"] = round(float(log_loss(y_test, y_prob, labels=model.classes_)), 4)
         except Exception:
             pass
 
@@ -75,7 +75,7 @@ def _regression_metrics(model, X_test, y_test) -> Dict[str, Any]:
         "rmse": round(float(np.sqrt(mse)), 4),
         "mae": round(float(mean_absolute_error(y_test, y_pred)), 4),
         "mse": round(float(mse), 4),
-        "mape": round(float(mean_absolute_percentage_error(y_test, y_pred) * 100), 4),
+        "mape": round(float(mean_absolute_percentage_error(y_test, y_pred) * 100), 4) if np.all(np.asarray(y_test) != 0) else None,
         "residuals": (y_test - y_pred).tolist(),
         "y_pred": y_pred.tolist(),
         "y_test": y_test.tolist(),

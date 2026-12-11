@@ -4,12 +4,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { UploadCloud, FileSpreadsheet, Database, Table, ArrowRight, Loader2 } from 'lucide-react'
 import { uploadFile, loadSample } from '../api/client'
 import { useSessionStore, useUIStore } from '../store'
+import { help } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 
 const SAMPLES = [
-  { name: 'iris', label: 'Iris Classification', desc: 'Predict flower species', icon: <Table size={18} /> },
-  { name: 'titanic', label: 'Titanic Survival', desc: 'Binary classification', icon: <Database size={18} /> },
-  { name: 'housing', label: 'Housing Prices', desc: 'Regression task', icon: <FileSpreadsheet size={18} /> },
+  { name: 'iris', help: "Load the Iris dataset to predict flower species from measurements.", label: 'Iris Classification', desc: 'Predict flower species', icon: <Table size={18} /> },
+  { name: 'titanic', help: "Load the Titanic dataset to predict whether a passenger survived.", label: 'Titanic Survival', desc: 'Binary classification', icon: <Database size={18} /> },
+  { name: 'housing', help: "Load the housing dataset to predict a numerical house price.", label: 'Housing Prices', desc: 'Regression task', icon: <FileSpreadsheet size={18} /> },
 ]
 
 export default function UploadPage() {
@@ -35,6 +36,7 @@ export default function UploadPage() {
       n_rows: data.n_rows,
       n_cols: data.n_cols,
       column_names,
+      raw_column_names: data.raw_column_names ?? column_names,
       feature_cols: [],
       target_col: null,
       task_type: null,
@@ -76,7 +78,7 @@ export default function UploadPage() {
   }, [])
 
   return (
-    <div className="min-h-full flex items-center justify-center p-6 md:p-12 relative">
+    <div className="min-h-full flex items-center justify-center p-6 md:p-12 relative overflow-clip">
       
       {/* Background decorations */}
       <div className="absolute top-0 inset-x-0 h-64 bg-gradient-to-b from-brand-500/5 to-transparent pointer-events-none" />
@@ -106,12 +108,20 @@ export default function UploadPage() {
            onDragLeave={() => setDragging(false)}
            onDrop={onDrop}
            onClick={() => !uploading && fileInput.current?.click()}
+           onKeyDown={event => {
+             if (!uploading && ['Enter', ' '].includes(event.key)) {
+               event.preventDefault()
+               event.currentTarget.click()
+             }
+           }}
+           {...help(uploading ? "Your dataset is loading." : "Choose or drop a CSV, JSON, XLSX, or Parquet file.")}
+           role="button" tabIndex={0} aria-label="Browse for a dataset" aria-disabled={uploading}
            className={cn(
              "relative overflow-hidden group cursor-pointer border-2 border-dashed rounded-3xl p-12 md:p-20 text-center transition-all duration-300 backdrop-blur-sm",
              dragging 
                ? "border-brand-500 bg-brand-500/5 scale-[1.02] shadow-2xl shadow-brand-500/20" 
                : "border-border bg-surface hover:border-brand-500/50 hover:bg-surface-hover/50 hover:shadow-xl",
-             uploading && "opacity-60 cursor-not-allowed pointer-events-none"
+             uploading && "opacity-60 cursor-not-allowed"
            )}
         >
           {/* Animated glow on hover */}
@@ -134,13 +144,14 @@ export default function UploadPage() {
                 {uploading ? 'Processing File...' : dragging ? 'Drop it here!' : 'Drag & drop to upload'}
               </h3>
               <p className="text-slate-500 text-sm font-medium">
-                or <span className="text-brand-500 border-b border-brand-500/30 group-hover:border-brand-500 pb-0.5 transition-colors">browse files</span> (CSV, JSON, XLXS, Parquet)
+                or <span className="text-brand-500 border-b border-brand-500/30 group-hover:border-brand-500 pb-0.5 transition-colors">browse files</span> (CSV, JSON, XLSX, Parquet)
               </p>
             </div>
           </div>
 
           <input
             ref={fileInput} type="file" accept=".csv,.xlsx,.json,.parquet" hidden
+            onClick={event => event.stopPropagation()}
             onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f) }}
           />
         </motion.div>
@@ -162,8 +173,8 @@ export default function UploadPage() {
                   whileHover={{ y: -4 }}
                   whileTap={{ scale: 0.98 }}
                   key={sample.name}
-                  onClick={() => handleSample(sample.name)}
-                  disabled={uploading}
+                  {...help(uploading ? "Your dataset is loading." : sample.help)} onClick={() => handleSample(sample.name)}
+                  aria-disabled={uploading}
                   className="flex items-center justify-between p-4 bg-surface border border-border hover:border-brand-500/40 rounded-2xl group transition-colors text-left"
                 >
                   <div className="flex items-center gap-4">

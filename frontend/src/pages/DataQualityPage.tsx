@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useSessionStore, useUIStore } from '../store'
 import api from '../api/client'
+import { explain, help, uploadHelp } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 import { ShieldCheck, Target, RefreshCw, AlertCircle, LayoutList, Fingerprint, FileText } from 'lucide-react'
 
@@ -64,7 +65,7 @@ export default function DataQualityPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Please upload a dataset to view its quality report.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Upload Dataset
         </a>
       </div>
@@ -88,9 +89,9 @@ export default function DataQualityPage() {
           </p>
         </div>
         <button 
-          onClick={loadReport} 
-          disabled={loading}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 bg-surface border border-border hover:border-brand-500/50 hover:bg-surface-hover rounded-xl text-sm font-semibold text-foreground transition-all disabled:opacity-50"
+          {...help(loading ? "The quality report is being refreshed." : "Recheck the current dataset for quality issues.")} onClick={loadReport}
+          aria-disabled={loading}
+          className="flex items-center justify-center gap-2 px-5 py-2.5 bg-surface border border-border hover:border-brand-500/50 hover:bg-surface-hover rounded-xl text-sm font-semibold text-foreground transition-all aria-disabled:opacity-50"
         >
           <RefreshCw size={16} className={cn(loading && "animate-spin")} />
           {loading ? 'Analyzing...' : 'Refresh'}
@@ -110,12 +111,12 @@ export default function DataQualityPage() {
           {/* Top Metric Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              { label: 'Overall Quality', value: report.overall_score, icon: ShieldCheck },
-              { label: 'Completeness', value: report.completeness, icon: Target },
-              { label: 'Uniqueness', value: report.uniqueness, icon: Fingerprint },
-              { label: 'Consistency', value: report.consistency, icon: LayoutList },
-            ].map(({ label, value, icon: Icon }) => (
-              <div key={label} className="bg-surface border border-border rounded-2xl p-5 flex flex-col items-center text-center shadow-sm relative overflow-hidden group">
+              { label: 'Overall Quality', description: "A weighted score for completeness, uniqueness, and consistency, with an extra penalty for duplicates over the threshold.", value: report.overall_score, icon: ShieldCheck },
+              { label: 'Completeness', description: "The share of dataset cells with a value.", value: report.completeness, icon: Target },
+              { label: 'Uniqueness', description: "The share of rows that remain after removing duplicate rows.", value: report.uniqueness, icon: Fingerprint },
+              { label: 'Consistency', description: "How consistently the columns meet the profiler’s checks for their data types.", value: report.consistency, icon: LayoutList },
+            ].map(({ label, value, description, icon: Icon }) => (
+              <div key={label} {...explain(description)} className="bg-surface border border-border rounded-2xl p-5 flex flex-col items-center text-center shadow-sm relative overflow-hidden group">
                 <div className={cn("absolute inset-0 opacity-0 group-hover:opacity-5 transition-opacity", scoreBgBase(value))} />
                 <div className={cn("p-3 rounded-full mb-3", `bg-${scoreColor(value).split('-')[1]}-500/10`)}>
                   <Icon size={24} className={scoreColor(value)} />
@@ -136,12 +137,12 @@ export default function DataQualityPage() {
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              { label: 'Total Rows', value: report.n_rows.toLocaleString() },
-              { label: 'Total Columns', value: report.n_cols },
-              { label: 'Duplicate Rows', value: `${report.duplicate_rows} (${report.duplicate_pct.toFixed(1)}%)` },
-              { label: 'Issues Found', value: report.issues_summary.length },
-            ].map(({ label, value }) => (
-              <div key={label} className="bg-surface border border-border rounded-xl p-4 flex flex-col justify-center">
+              { label: 'Total Rows', description: "The number of rows in the dataset.", value: report.n_rows.toLocaleString() },
+              { label: 'Total Columns', description: "The number of columns in the dataset.", value: report.n_cols },
+              { label: 'Duplicate Rows', description: "Rows that repeat an earlier row, as a count and share of the dataset.", value: `${report.duplicate_rows} (${report.duplicate_pct.toFixed(1)}%)` },
+              { label: 'Issues Found', description: "The number of dataset-level issues the profiler flagged.", value: report.issues_summary.length },
+            ].map(({ label, value, description }) => (
+              <div key={label} {...explain(description)} className="bg-surface border border-border rounded-xl p-4 flex flex-col justify-center">
                 <div className="text-xl font-bold text-foreground">{value}</div>
                 <div className="text-xs font-medium text-slate-500">{label}</div>
               </div>
@@ -152,7 +153,7 @@ export default function DataQualityPage() {
           <div className="flex items-center gap-2 border-b border-border">
             {(['overview', 'columns', 'issues'] as const).map(t => (
               <button 
-                key={t} onClick={() => setTab(t)} 
+                {...help(({ overview: "See quality scores, column types, and suggested checks.", columns: "Inspect quality and missing values for individual columns.", issues: "Review issues the profiler flagged and suggested actions." })[t])} key={t} onClick={() => setTab(t)} aria-pressed={tab === t}
                 className={cn(
                   "px-6 py-3 text-sm font-semibold capitalize border-b-2 transition-colors",
                   tab === t ? "border-brand-500 text-brand-500" : "border-transparent text-slate-500 hover:text-foreground"
@@ -175,7 +176,7 @@ export default function DataQualityPage() {
                   {/* Recommendations */}
                   <div className="bg-brand-500/5 border border-brand-500/20 rounded-2xl p-6">
                     <h3 className="text-sm font-bold text-brand-600 dark:text-brand-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-                       <Sparkles size={16} /> AI Recommendations
+                       <Sparkles size={16} /> Quality Recommendations
                     </h3>
                     {report.recommendations.length === 0 ? (
                       <p className="text-slate-500 text-sm">Data looks remarkably clean!</p>
@@ -235,7 +236,7 @@ export default function DataQualityPage() {
                     <span className="text-slate-500">Sort by:</span>
                     {(['quality_score', 'null_pct', 'name'] as const).map(s => (
                       <button 
-                        key={s} onClick={() => setSortCol(s)} 
+                        {...help(({ quality_score: "Show the lowest-quality columns first.", null_pct: "Show columns with the most missing values first.", name: "Sort column names alphabetically." })[s])} key={s} onClick={() => setSortCol(s)} aria-pressed={sortCol === s}
                         className={cn("px-3 py-1.5 rounded-lg border text-xs font-semibold uppercase tracking-wider transition-colors", sortCol === s ? "bg-brand-500 border-brand-500 text-white" : "bg-surface border-border text-slate-500 hover:text-foreground")}
                       >
                         {s.replace('_', ' ')}
@@ -247,8 +248,15 @@ export default function DataQualityPage() {
                     <table className="w-full text-left text-sm whitespace-nowrap">
                       <thead>
                         <tr className="bg-surface-hover border-b border-border">
-                          {['Column', 'Type', 'Null %', 'Unique', 'Quality', 'Issues'].map(h => (
-                            <th key={h} className="px-6 py-4 font-bold text-slate-500 uppercase tracking-wider text-[10px]">{h}</th>
+                          {[
+                            ['Column', 'The name of this dataset column.'],
+                            ['Type', 'The data type detected for the column.'],
+                            ['Null %', 'The share of rows missing a value in this column.'],
+                            ['Unique', 'The number of distinct values in this column.'],
+                            ['Quality', 'The profiler’s score for this column.'],
+                            ['Issues', 'The issues the profiler flagged in this column.'],
+                          ].map(([heading, description]) => (
+                            <th key={heading} {...explain(description)} className="px-6 py-4 font-bold text-slate-500 uppercase tracking-wider text-[10px]">{heading}</th>
                           ))}
                         </tr>
                       </thead>

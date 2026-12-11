@@ -1,8 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { getAvailableModels, startTraining, getTrainStatus, getRuns } from '../api/client'
+import { cancelRun, getAvailableModels, startTraining, getTrainStatus, getRuns } from '../api/client'
 import { useSessionStore, useModelStore, useUIStore, type RunInfo } from '../store'
+import DropdownSelect from '../components/DropdownSelect'
+import { evaluationHelp, help, modelHelp, preprocessHelp, runLabel, splitColumnOptions, splitOptions, uploadHelp } from '../lib/optionHelp'
+import { formatMetric, primaryMetricKey } from '../lib/metricFormat'
 import { cn } from '../lib/utils'
 import { 
   Bot, Rocket, AlertCircle, CheckCircle2, Play, 
@@ -23,12 +26,16 @@ export default function TrainPage() {
 
   const [models, setModels] = useState<ModelDef[]>([])
   const [selectedModel, setSelectedModel] = useState('')
+  const [splitStrategy, setSplitStrategy] = useState('random')
+  const [splitColumn, setSplitColumn] = useState('')
   const [loading, setLoading] = useState(false)
+  const trainingPrerequisite = !selectedModel ? "Select an algorithm to start training." : splitStrategy !== "random" && !splitColumn ? "Select a split column to start training." : null
   const pollingRef = useRef<Record<string, ReturnType<typeof setInterval>>>({})
 
   useEffect(() => {
     if (!session) return
     getAvailableModels(session.task_type || undefined).then((r) => setModels(r.data.models || []))
+      .catch(() => notify('error', 'Could not load available models'))
     getRuns(session.session_id).then((r) => {
       const rawRuns = r.data.runs || []
       setRuns(rawRuns)
@@ -37,8 +44,8 @@ export default function TrainPage() {
         .forEach((run: RunInfo) => {
           if (!pollingRef.current[run.run_id]) pollRun(run.run_id)
         })
-    })
-  }, [session?.session_id])
+    }).catch(() => notify('error', 'Could not load experiment runs'))
+  }, [session?.session_id, session?.task_type, notify])
 
   useEffect(() => () => { Object.values(pollingRef.current).forEach(clearInterval) }, [])
 
@@ -50,7 +57,7 @@ export default function TrainPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Please upload a dataset to start training models.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Upload Dataset
         </a>
       </div>
@@ -65,7 +72,7 @@ export default function TrainPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">Feature Selection Required</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">You need to select a target column before training.</p>
-        <a href="/preprocess" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(preprocessHelp)} href="/preprocess" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Go Validation & Target Selection
         </a>
       </div>
@@ -79,15 +86,21 @@ export default function TrainPage() {
         const d = r.data
         updateRun(runId, {
           status: d.status, progress: d.progress, training_time_s: d.training_time_s,
+          evaluation_id: d.evaluation_id, target_col: d.target_col, tracking_error: d.tracking_error,
           primary_metric: d.task_type === 'classification' ? d.metrics?.accuracy : d.metrics?.r2
         })
         if (d.status === 'complete' || d.status === 'failed' || d.status === 'cancelled') {
           clearInterval(pollingRef.current[runId])
           delete pollingRef.current[runId]
           if (d.status === 'complete') notify('success', `${d.model_name} training complete!`)
+          else if (d.status === 'cancelled') notify('info', 'Training cancelled')
           else if (d.status === 'failed') notify('error', `Training failed: ${d.error_message}`)
         }
-      } catch { }
+      } catch {
+        clearInterval(pollingRef.current[runId])
+        delete pollingRef.current[runId]
+        notify('error', 'Could not refresh this run. Reopen Train to reconnect.')
+      }
     }, 1500)
   }
 
@@ -101,6 +114,8 @@ export default function TrainPage() {
         feature_cols: session.feature_cols,
         target_col: session.target_col!,
         task_type: session.task_type!,
+        split_strategy: splitStrategy,
+        split_column: splitStrategy === 'random' ? undefined : splitColumn,
       })
       const run: RunInfo = {
         run_id: res.data.run_id,
@@ -119,6 +134,15 @@ export default function TrainPage() {
       notify('error', e?.response?.data?.detail || 'Training failed to start')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const cancel = async (runId: string) => {
+    try {
+      await cancelRun(runId)
+      updateRun(runId, { status: 'cancelled' })
+    } catch {
+      notify('error', 'Could not cancel this run')
     }
   }
 
@@ -153,6 +177,18 @@ export default function TrainPage() {
             <h3 className="font-bold text-foreground text-sm tracking-wide uppercase">Select Algorithm</h3>
           </div>
           
+          <div className="grid gap-2 border-b border-border p-5 text-sm">
+            <label htmlFor="split-strategy" className="font-semibold">Evaluation split</label>
+            <DropdownSelect id="split-strategy" value={splitStrategy} onChange={setSplitStrategy}
+              ariaLabel="Evaluation split" description={evaluationHelp} options={splitOptions} />
+            {splitStrategy !== 'random' && (
+              <DropdownSelect value={splitColumn} onChange={setSplitColumn} ariaLabel="Split column"
+                placeholder="Select a split column"
+                description={splitStrategy === 'time' ? 'Choose the column that orders rows by time.' : 'Choose the column that identifies related rows.'}
+                disabledDescription="Leave a column out of the model inputs in Preprocess to use it for the split."
+                options={splitColumnOptions(session.raw_column_names ?? session.column_names, session.feature_cols, session.target_col, splitStrategy)} />
+            )}
+          </div>
           <div className="p-5 overflow-y-auto max-h-[500px] custom-scrollbar space-y-3 flex-1">
              {taskModels.length === 0 ? (
                <div className="flex flex-col items-center justify-center py-10 text-slate-400">
@@ -163,7 +199,8 @@ export default function TrainPage() {
                  const isSelected = selectedModel === m.name
                  return (
                    <label 
-                     key={m.name} 
+                     key={m.name}
+                     {...help(modelHelp(m.name))}
                      className={cn(
                        "flex items-center gap-4 p-4 rounded-xl cursor-pointer transition-all border-2",
                        isSelected 
@@ -173,7 +210,7 @@ export default function TrainPage() {
                    >
                      <div className="relative flex items-center justify-center">
                         <input 
-                          type="radio" name="model" value={m.name} 
+                          {...help(modelHelp(m.name))} type="radio" name="model" value={m.name}
                           checked={isSelected} onChange={() => setSelectedModel(m.name)} 
                           className="peer appearance-none w-5 h-5 rounded-full border-2 border-border checked:border-brand-500 transition-colors shrink-0"
                         />
@@ -195,11 +232,12 @@ export default function TrainPage() {
           </div>
           
           <div className="p-5 border-t border-border bg-surface-hover/50">
-            <button 
-              onClick={train} disabled={loading || !selectedModel} 
+            {trainingPrerequisite && <p className="mb-2 text-sm text-muted">{trainingPrerequisite}</p>}
+            <button
+              {...help(loading ? "The training job is starting." : trainingPrerequisite ?? "Start training and evaluate the model on the held-out rows.")} onClick={train} aria-disabled={loading || !!trainingPrerequisite}
               className={cn(
                 "w-full py-3.5 px-4 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]",
-                (loading || !selectedModel)
+                (loading || trainingPrerequisite)
                   ? "bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed" 
                   : "bg-brand-500 hover:bg-brand-600 border border-brand-400 text-white shadow-brand-500/25"
               )}
@@ -207,7 +245,7 @@ export default function TrainPage() {
               {loading ? (
                 <><Loader2 size={18} className="animate-spin" /> Initializing...</>
               ) : (
-                <><Rocket size={18} /> Spawn Training Job</>
+                <><Rocket size={18} /> Train Model</>
               )}
             </button>
           </div>
@@ -243,7 +281,16 @@ export default function TrainPage() {
                       layout
                       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
                       key={run.run_id} 
+                      role={isComplete ? 'button' : undefined}
+                      tabIndex={isComplete ? 0 : undefined}
+                      {...(isComplete ? help(`Open evaluation metrics for run ${run.run_id.slice(0, 8)}.`) : {})}
                       onClick={() => { if (isComplete) { setActiveRun(run.run_id); navigate('/metrics') } }}
+                      onKeyDown={event => {
+                        if (isComplete && (event.key === 'Enter' || event.key === ' ')) {
+                          event.preventDefault()
+                          event.currentTarget.click()
+                        }
+                      }}
                       className={cn(
                         "bg-surface border rounded-xl p-4 transition-all relative overflow-hidden group shadow-sm",
                         isComplete ? "border-emerald-500/30 hover:border-emerald-500 hover:shadow-md cursor-pointer" : "border-border",
@@ -260,7 +307,7 @@ export default function TrainPage() {
                             {isRunning && <div className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />}
                             {isComplete && <CheckCircle2 size={16} className="text-emerald-500" />}
                             {isFailed && <AlertCircle size={16} className="text-red-500" />}
-                            <span className="font-bold text-foreground tracking-tight">{run.model_name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</span>
+                            <span className="font-bold text-foreground tracking-tight">{runLabel(run)}</span>
                           </div>
                           
                           <span className={cn(
@@ -274,7 +321,11 @@ export default function TrainPage() {
                         </div>
                         
                         {isRunning && (
-                          <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden w-full">
+                          <button type="button" {...help("Request cancellation of this queued or running training job.")} onClick={() => void cancel(run.run_id)}
+                            className="mb-3 text-xs font-semibold underline">Cancel run</button>
+                        )}
+                        {isRunning && (
+                          <div role="progressbar" aria-label="Training progress" aria-valuenow={run.progress} className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden w-full">
                             <motion.div 
                                className="h-full bg-brand-500" 
                                initial={{ width: 0 }} 
@@ -288,9 +339,9 @@ export default function TrainPage() {
                           <div className="flex items-center gap-4 text-xs font-semibold text-slate-500 bg-emerald-500/5 px-3 py-2 rounded-lg border border-emerald-500/10">
                             <div>
                               <span className="uppercase text-emerald-500 tracking-wider">
-                                {run.task_type === 'classification' ? 'Accuracy' : 'R²'}
+                                Held-out {run.task_type === 'classification' ? 'accuracy' : 'R²'}
                               </span>
-                              <span className="text-foreground ml-2 text-sm">{(run.primary_metric * 100).toFixed(1)}%</span>
+                              <span className="text-foreground ml-2 text-sm">{formatMetric(primaryMetricKey(run.task_type), run.primary_metric)}</span>
                             </div>
                             {run.training_time_s && (
                               <div className="border-l border-emerald-500/20 pl-4 text-emerald-600/70 dark:text-emerald-400/70 uppercase tracking-widest text-[10px] flex items-center gap-1">
@@ -300,6 +351,7 @@ export default function TrainPage() {
                           </div>
                         )}
                         
+                        {run.tracking_error && <p className="mt-2 text-xs text-amber-600">{run.tracking_error}</p>}
                         {isComplete && (
                           <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-500 mt-3 transition-transform flex items-center gap-1 translate-x-[-10px] group-hover:translate-x-0 duration-300">
                              View Evaluation Metrics <ArrowRight size={12} />

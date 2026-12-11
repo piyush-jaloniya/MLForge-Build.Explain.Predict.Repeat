@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useModelStore, useSessionStore, useUIStore, type SessionInfo } from './store'
 import { getRuns, getSession, getSteps, previewData } from './api/client'
@@ -25,35 +25,36 @@ import ReportPage from './pages/ReportPage'
 import DataQualityPage from './pages/DataQualityPage'
 import RLAdvisorPage from './pages/RLAdvisorPage'
 
-import './styles/app.css'
+import { OptionHelpToggle } from './components/OptionHelp'
+import { help } from './lib/optionHelp'
 
 const NAV_SECTIONS = [
   {
     label: 'DATA', items: [
-      { path: '/', label: 'Upload', icon: Database, end: true },
-      { path: '/quality', label: 'Data Quality', icon: AlertCircle },
-      { path: '/viz', label: 'Visualize', icon: LayoutDashboard },
-      { path: '/preprocess', label: 'Preprocess', icon: Settings2 },
+      { path: '/', label: 'Upload', description: "Add a dataset from a file or try a built-in sample.", icon: Database, end: true },
+      { path: '/quality', label: 'Data Quality', description: "Check for missing values, duplicates, and other data issues.", icon: AlertCircle },
+      { path: '/viz', label: 'Visualize', description: "Explore distributions, relationships, and missing values in charts.", icon: LayoutDashboard },
+      { path: '/preprocess', label: 'Preprocess', description: "Choose transformations, the target column, and model inputs.", icon: Settings2 },
     ]
   },
   {
     label: 'MODELS', items: [
-      { path: '/rl-advisor', label: 'RL Advisor', icon: Sparkles },
-      { path: '/train', label: 'Train', icon: Bot },
-      { path: '/hyperopt', label: 'Hyperopt', icon: GitMerge },
-      { path: '/compare', label: 'Compare', icon: Table2 },
+      { path: '/rl-advisor', label: 'RL Advisor', description: "Get algorithm suggestions informed by recorded training outcomes.", icon: Sparkles },
+      { path: '/train', label: 'Train', description: "Choose an algorithm and train a model using your saved configuration.", icon: Bot },
+      { path: '/hyperopt', label: 'Hyperopt', description: "Search for better settings for a selected algorithm.", icon: GitMerge },
+      { path: '/compare', label: 'Compare', description: "Compare completed models evaluated under the same setup.", icon: Table2 },
     ]
   },
   {
     label: 'ANALYSIS', items: [
-      { path: '/metrics', label: 'Metrics', icon: TrendingUp },
-      { path: '/xai', label: 'Explain (XAI)', icon: MonitorCheck },
-      { path: '/predict', label: 'Predict', icon: FileBarChart },
+      { path: '/metrics', label: 'Metrics', description: "Review held-out scores, training cross-validation, and evaluation charts.", icon: TrendingUp },
+      { path: '/xai', label: 'Explain (XAI)', description: "See how inputs influence model predictions.", icon: MonitorCheck },
+      { path: '/predict', label: 'Predict', description: "Score one row, a CSV, or saved training examples.", icon: FileBarChart },
     ]
   },
   {
     label: 'REPORTS', items: [
-      { path: '/report', label: 'Auto Report', icon: Sparkles },
+      { path: '/report', label: 'Auto Report', description: "Generate a report from a completed run’s saved results.", icon: Sparkles },
     ]
   },
 ]
@@ -65,15 +66,23 @@ export default function App() {
   const setPreview = useSessionStore(s => s.setPreview)
   const setSteps = useSessionStore(s => s.setSteps)
   const clearSession = useSessionStore(s => s.clearSession)
-  const activeRunId = useModelStore(s => s.activeRunId)
   const setRuns = useModelStore(s => s.setRuns)
   const setActiveRun = useModelStore(s => s.setActiveRun)
   const [bootstrapped, setBootstrapped] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
+  const assistantTrigger = useRef<HTMLButtonElement>(null)
+  const mainContent = useRef<HTMLElement>(null)
+  const sidebarTrigger = useRef<HTMLButtonElement>(null)
+  const assistantWasOpen = useRef(false)
+
+  useEffect(() => {
+    if (!isAiDrawerOpen && assistantWasOpen.current) assistantTrigger.current?.focus()
+    assistantWasOpen.current = isAiDrawerOpen
+  }, [isAiDrawerOpen])
 
   const readPersistedSession = (): SessionInfo | null => {
     try {
-      const raw = localStorage.getItem('mlforge-session')
+      const raw = localStorage.getItem('ml-platform-session') ?? localStorage.getItem('mlforge-session')
       if (!raw) return null
       const parsed = JSON.parse(raw)
       const persisted = parsed?.state?.session
@@ -102,10 +111,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (isMobile && sidebarOpen) {
+    if (isMobile) {
       setSidebarOpen(false)
     }
-  }, [isMobile, setSidebarOpen, sidebarOpen])
+  }, [isMobile, setSidebarOpen])
 
   useEffect(() => {
     if (notification) { const t = setTimeout(clearNotification, 4500); return () => clearTimeout(t) }
@@ -166,8 +175,9 @@ export default function App() {
 
         const runs = runsResult.status === 'fulfilled' ? (runsResult.value.data.runs ?? []) : []
         setRuns(runs)
-        const hasPersistedRun = activeRunId && runs.some((run: { run_id: string }) => run.run_id === activeRunId)
-        setActiveRun(hasPersistedRun ? activeRunId : runs[0]?.run_id ?? null)
+        const selected = useModelStore.getState().activeRunId
+        const hasPersistedRun = selected && runs.some((run: { run_id: string }) => run.run_id === selected)
+        setActiveRun(hasPersistedRun ? selected : runs.find((run: { status: string }) => run.status === 'complete')?.run_id ?? null)
       } catch {
         if (cancelled) return
         clearSession()
@@ -183,7 +193,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [clearSession, session?.session_id, setActiveRun, setPreview, setRuns, setSession, setSteps, activeRunId])
+  }, [clearSession, session?.session_id, setActiveRun, setPreview, setRuns, setSession, setSteps])
 
   if (!bootstrapped) {
     return (
@@ -196,10 +206,15 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <div className="flex h-screen w-full bg-background text-foreground overflow-hidden font-sans antialiased">
+      <div inert={isAiDrawerOpen} className="flex h-dvh w-full bg-background text-foreground overflow-hidden font-sans antialiased">
 
+        <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-2 focus:z-50 focus:rounded-md focus:bg-surface focus:p-2">
+          Skip to content
+        </a>
         {/* Sidebar */}
         <motion.aside
+          id="workspace-sidebar"
+          inert={isMobile && !sidebarOpen}
           initial={false}
           animate={isMobile ? { x: sidebarOpen ? 0 : '-100%' } : { width: sidebarOpen ? 240 : 70 }}
           transition={{ type: 'spring', damping: 28, stiffness: 260 }}
@@ -222,11 +237,12 @@ export default function App() {
                     className="flex flex-col items-start leading-tight min-w-0"
                   >
                     <span className="font-bold tracking-tight text-[var(--text-primary)] text-[18px] truncate">MLForge</span>
-                    <span className="text-[10px] font-semibold tracking-[0.12em] text-[var(--text-secondary)] leading-none">Build. Explain. Predict. Repeat</span>
+                    <span className="hidden text-[10px] font-semibold tracking-[0.12em] text-[var(--text-secondary)] leading-none md:inline">Build. Explain. Predict. Repeat</span>
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
+            {isMobile && sidebarOpen && <OptionHelpToggle className="ml-2 text-xs" />}
           </div>
 
           <div className="flex-1 overflow-y-auto overflow-x-hidden py-4 custom-scrollbar">
@@ -237,19 +253,25 @@ export default function App() {
                 ) : (
                   <div className="h-4 border-b border-border/50 mb-2 mx-2" />
                 )}
-                <div className="flex flex-col gap-1">
-                  {section.items.map(({ path, label, end, icon: Icon }) => (
+                <nav aria-label={section.label} className="flex flex-col gap-1">
+                  {section.items.map(({ path, label, description, end, icon: Icon }) => (
                     <NavLink
                       key={path}
                       to={path}
                       end={!!end}
+                      onClick={() => {
+                        if (!isMobile) return
+                        setSidebarOpen(false)
+                        requestAnimationFrame(() => mainContent.current?.focus({ preventScroll: true }))
+                      }}
                       className={({ isActive }) => cn(
                         "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all whitespace-nowrap group",
                         isActive
                           ? "bg-[var(--bg-active)] text-[var(--text-active)] font-semibold"
                           : "text-[var(--text-secondary)] hover:bg-surface-hover hover:text-[var(--text-primary)]"
                       )}
-                      title={!sidebarOpen ? label : undefined}
+                      aria-label={label}
+                      {...help(description)}
                     >
                       <Icon size={18} className={cn("shrink-0 transition-colors", sidebarOpen ? "" : "mx-auto")} />
                       <AnimatePresence>
@@ -261,7 +283,7 @@ export default function App() {
                       </AnimatePresence>
                     </NavLink>
                   ))}
-                </div>
+                </nav>
               </div>
             ))}
           </div>
@@ -271,7 +293,7 @@ export default function App() {
           <button
             type="button"
             aria-label="Close sidebar backdrop"
-            onClick={() => setSidebarOpen(false)}
+            {...help("Close the navigation menu.")} onClick={() => { setSidebarOpen(false); sidebarTrigger.current?.focus() }}
             className="fixed inset-0 z-30 bg-slate-950/30 backdrop-blur-[1px] md:hidden"
           />
         )}
@@ -283,36 +305,46 @@ export default function App() {
           <header className="h-16 shrink-0 border-b border-border bg-surface/50 backdrop-blur-md px-3 md:px-6 flex items-center justify-between z-10">
             <div className="flex items-center gap-3 md:gap-4 min-w-0">
               <button
+                ref={sidebarTrigger}
                 onClick={() => setSidebarOpen(!sidebarOpen)}
+                aria-controls="workspace-sidebar"
+                aria-expanded={sidebarOpen}
                 className="p-2 -ml-2 rounded-md text-slate-500 hover:text-foreground hover:bg-surface-hover transition-colors"
-                title="Toggle Sidebar"
+                aria-label="Toggle Sidebar"
+                {...help(sidebarOpen ? "Close the navigation menu." : "Open the navigation menu.")}
               >
                 <PanelLeft size={20} />
               </button>
 
               {session && (
-                <div className="hidden sm:flex items-center gap-4 text-xs font-medium bg-surface px-3 py-1.5 rounded-full border border-border shadow-sm min-w-0">
-                  <div className="flex items-center gap-2">
-                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    <span className="text-foreground max-w-[200px] truncate">{session.filename}</span>
+                <div className="flex items-center gap-2 sm:gap-4 text-xs font-medium bg-surface px-2 sm:px-3 py-1.5 rounded-full border border-border shadow-sm min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="shrink-0 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    <span className="text-foreground max-w-[28vw] sm:max-w-[200px] truncate">{session.filename}</span>
                   </div>
-                  <div className="w-px h-3 bg-border" />
-                  <span className="text-slate-500">{session.n_rows.toLocaleString()} rows × {session.n_cols} cols</span>
+                  <div className="hidden sm:block w-px h-3 bg-border" />
+                  <span className="hidden sm:inline text-muted">{session.n_rows.toLocaleString()} rows × {session.n_cols} cols</span>
                 </div>
               )}
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3">
+              <OptionHelpToggle className="bg-surface text-sm font-semibold shadow-sm" />
               <button
                 onClick={toggleDarkMode}
                 className="p-2 rounded-lg text-slate-500 hover:text-foreground bg-surface border border-border hover:border-brand-500/50 shadow-sm transition-all"
-                title="Toggle Theme"
+                aria-label="Toggle Theme"
+                {...help(darkMode ? "Switch to the light theme." : "Switch to the dark theme.")}
               >
                 {darkMode ? <Sun size={18} /> : <Moon size={18} />}
               </button>
 
               <button
+                ref={assistantTrigger}
                 onClick={toggleAiDrawer}
+                aria-label="AI Assistant"
+                aria-expanded={isAiDrawerOpen}
+                {...help(isAiDrawerOpen ? "Close the AI Assistant." : "Open the assistant to ask about your current workflow.")}
                 className={cn(
                   "flex items-center gap-2 px-3 py-2 rounded-lg border shadow-sm transition-all text-sm font-semibold whitespace-nowrap",
                   isAiDrawerOpen
@@ -327,7 +359,7 @@ export default function App() {
           </header>
 
           {/* Page Routing */}
-          <main className="flex-1 overflow-auto relative custom-scrollbar">
+          <main id="main-content" ref={mainContent} tabIndex={-1} className="flex-1 overflow-auto relative custom-scrollbar">
             <div className="hidden">
               {/* Preload Plotly dependency styles via PlotlyChart (ensure they load before usage) */}
             </div>
@@ -357,6 +389,8 @@ export default function App() {
       <AIAssistantDrawer />
 
       {/* Global Notifications */}
+      <div className="sr-only" role="status" aria-atomic="true">{notification?.type !== 'error' && notification?.message}</div>
+      <div className="sr-only" role="alert" aria-atomic="true">{notification?.type === 'error' && notification.message}</div>
       <AnimatePresence>
         {notification && (
           <motion.div
@@ -364,7 +398,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             className={cn(
-              "fixed bottom-6 right-6 px-4 py-3 rounded-xl shadow-xl border flex items-center gap-3 z-50 text-sm font-medium",
+              "fixed bottom-4 right-4 max-w-[calc(100vw-2rem)] px-4 py-3 rounded-xl shadow-xl border flex items-center gap-3 z-50 text-sm font-medium bg-surface",
               notification.type === 'success' ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400" :
                 notification.type === 'error' ? "bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400" :
                   "bg-brand-500/10 border-brand-500/20 text-brand-600 dark:text-brand-400"
@@ -378,12 +412,12 @@ export default function App() {
             )}>
               {notification.type === 'error' ? <AlertCircle size={14} /> : <Bot size={14} />}
             </div>
-            <span>{notification.message}</span>
+            <span aria-hidden="true">{notification.message}</span>
             <button
               onClick={clearNotification}
               className="opacity-50 hover:opacity-100 ml-2"
               aria-label="Dismiss notification"
-              title="Dismiss notification"
+              {...help("Dismiss this notification.")}
             >
               <X size={14} />
             </button>

@@ -47,6 +47,8 @@ def compute_shap(
     model_name: str,
     task_type: str,
     max_samples: int = 200,
+    background: Optional[pd.DataFrame] = None,
+    class_index: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Compute SHAP values for the dataset.
@@ -60,32 +62,37 @@ def compute_shap(
     else:
         X_sample = X.reset_index(drop=True)
 
-    explainer = _get_explainer(model, X_sample, model_name)
+    background = X_sample if background is None else background
+    explainer = _get_explainer(model, background, model_name)
 
     try:
         shap_values = explainer(X_sample)
     except Exception:
         shap_values = explainer.shap_values(X_sample)
 
-    # Normalise to a 2D array of shape (n_samples, n_features)
-    if hasattr(shap_values, "values"):
-        sv = shap_values.values
-    else:
-        sv = shap_values
-
-    if isinstance(sv, list):
-        # Multi-class: average absolute values across classes
-        sv = np.mean(np.abs(np.array(sv)), axis=0)
+    values = shap_values.values if hasattr(shap_values, "values") else shap_values
+    sv = np.stack(values, axis=-1) if isinstance(values, list) else np.asarray(values, dtype=float)
+    baselines = np.asarray(getattr(explainer, "expected_value", 0.0))
+    explanation_bases = getattr(shap_values, "base_values", None)
     if sv.ndim == 3:
-        sv = np.mean(np.abs(sv), axis=2)
-
-    sv = np.array(sv, dtype=float)
-
+        mean_abs = np.abs(sv).mean(axis=(0, 2))
+        outcome = 0 if class_index is None else class_index
+        if outcome < 0 or outcome >= sv.shape[-1]:
+            raise ValueError("The selected class is unavailable for this explanation.")
+        signed = sv[:, :, outcome]
+        baseline = explanation_bases[0, outcome] if explanation_bases is not None else baselines.ravel()[outcome]
+    else:
+        mean_abs = np.abs(sv).mean(axis=0)
+        # Binary models that explain one margin report the positive class.
+        sign = -1 if task_type == "classification" and class_index == 0 else 1
+        signed = sv * sign
+        base = explanation_bases if explanation_bases is not None else baselines
+        baseline = np.asarray(base).ravel()[0] * sign
+    baseline = float(baseline)
     feature_names = list(X_sample.columns)
     n_feat = len(feature_names)
 
     # Global importance: mean |SHAP|
-    mean_abs = np.abs(sv).mean(axis=0)
     global_importance = {
         feature_names[i]: round(float(mean_abs[i]), 6)
         for i in range(n_feat)
@@ -97,7 +104,7 @@ def compute_shap(
     for i, feat in enumerate(feature_names):
         beeswarm.append({
             "feature": feat,
-            "shap_values": [round(float(v), 6) for v in sv[:, i]],
+            "shap_values": [round(float(v), 6) for v in signed[:, i]],
             "feature_values": [round(float(v), 6) for v in X_sample.iloc[:, i].tolist()],
             "mean_abs": round(float(mean_abs[i]), 6),
         })
@@ -105,26 +112,19 @@ def compute_shap(
 
     # Local explanation for first sample (waterfall)
     local_shap = {}
-    if len(sv) > 0:
+    if len(signed) > 0:
         local_shap = {
-            feature_names[i]: round(float(sv[0, i]), 6)
+            feature_names[i]: round(float(signed[0, i]), 6)
             for i in range(n_feat)
         }
 
-    # Expected value (base rate)
-    expected_value: float = 0.0
-    if hasattr(explainer, "expected_value"):
-        ev = explainer.expected_value
-        if isinstance(ev, (list, np.ndarray)):
-            expected_value = float(np.mean(ev))
-        else:
-            expected_value = float(ev)
-
+    output = baseline + float(signed[0].sum())
     return {
         "global_importance": global_sorted,
         "beeswarm": beeswarm[:20],          # top 20 features
         "local_shap_sample0": local_shap,
-        "expected_value": round(expected_value, 6),
+        "expected_value": round(baseline, 6),
+        "model_output": round(output, 6),
         "n_samples_explained": len(X_sample),
         "feature_names": feature_names,
     }
@@ -147,7 +147,7 @@ def compute_permutation_importance(
         n_repeats=n_repeats,
         random_state=random_state,
         scoring=scoring,
-        n_jobs=-1,
+        n_jobs=1,
     )
 
     importances = {

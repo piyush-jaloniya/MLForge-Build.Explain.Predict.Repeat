@@ -21,6 +21,8 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
+import { help } from '../lib/optionHelp'
+import { OptionHelpToggle } from './OptionHelp'
 import { cn } from '../lib/utils'
 
 interface Message { role: 'user' | 'assistant'; content: string; ts: number }
@@ -216,14 +218,18 @@ export default function AIAssistantDrawer() {
   const [loading, setLoading] = useState(false)
   const [schemaInsight, setSchemaInsight] = useState<InsightState>(EMPTY_INSIGHT)
   const [modelRec, setModelRec] = useState<InsightState>(EMPTY_INSIGHT)
-  const [metricsInsight, setMetricsInsight] = useState<InsightState>(EMPTY_INSIGHT)
+  const [metricsResult, setMetricsResult] = useState<(InsightState & { runId: string }) | null>(null)
   const [loadingInsight, setLoadingInsight] = useState('')
   const [isDesktopLayout, setIsDesktopLayout] = useState(() => window.innerWidth >= 1024)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const [mobilePanel, setMobilePanel] = useState<'chat' | 'insights'>('chat')
+  const closeAssistant = () => { setMobilePanel('chat'); setAiDrawerOpen(false) }
 
   const completedRuns = runs.filter(r => r.status === 'complete')
-  const currentRunId = activeRunId || completedRuns[0]?.run_id
-  const currentModelName = runs.find(r => r.run_id === currentRunId)?.model_name
+  const currentRun = completedRuns.find(run => run.run_id === activeRunId) ?? completedRuns[0]
+  const currentRunId = currentRun?.run_id
+  const currentModelName = currentRun?.model_name
+  const metricsInsight = metricsResult && metricsResult.runId === currentRunId ? metricsResult : EMPTY_INSIGHT
   const showStarterPrompts = messages.length <= 2
   const datasetColumns = session?.column_names || []
   const featureCount = session?.feature_cols?.length || 0
@@ -244,7 +250,7 @@ export default function AIAssistantDrawer() {
     if (isAiDrawerOpen) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [messages, loading, isAiDrawerOpen])
+  }, [messages, loading, isAiDrawerOpen, mobilePanel])
 
   useEffect(() => {
     const onResize = () => {
@@ -304,9 +310,10 @@ export default function AIAssistantDrawer() {
           error: r.data.error ?? null,
         })
         if (r.data.ok === false) notify('error', r.data.error || 'Model recommendation failed')
-      } else if (type === 'metrics') {
+      } else if (type === 'metrics' && currentRunId) {
         const r = await api.get(`/api/ai/interpret-metrics/${currentRunId}`)
-        setMetricsInsight({
+        setMetricsResult({
+          runId: currentRunId,
           content: r.data.ok === false ? (r.data.error || r.data.interpretation) : r.data.interpretation,
           ok: r.data.ok ?? true,
           error: r.data.error ?? null,
@@ -330,6 +337,7 @@ export default function AIAssistantDrawer() {
   }
 
   const applyInsightToChat = (title: string, content: string) => {
+    setMobilePanel('chat')
     setInput(
       `Using the ${title.toLowerCase()} below as context:\n${content}\n\nTurn this into concrete next steps for me.`
     )
@@ -369,7 +377,10 @@ export default function AIAssistantDrawer() {
   return (
     <AnimatePresence>
       {isAiDrawerOpen && (
-        <motion.section
+        <motion.section role="dialog" aria-modal="true" aria-label="AI Assistant"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented) closeAssistant()
+          }}
           initial={{ opacity: 0, scale: 0.985 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.99 }}
@@ -401,10 +412,7 @@ export default function AIAssistantDrawer() {
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-3">
-                      <h2 className="text-[1.4rem] font-black tracking-tight text-foreground">AI Assistant Workspace</h2>
-                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-black uppercase tracking-[0.2em] text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                        Live
-                      </span>
+                      <h2 className="text-xl font-bold tracking-tight text-foreground">AI Assistant</h2>
                     </div>
                     <p className="mt-0.5 hidden text-sm leading-6 text-foreground/75 md:block">
                       Explore structured insights on the left and keep the conversation flowing on the right.
@@ -412,25 +420,40 @@ export default function AIAssistantDrawer() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => setAiDrawerOpen(false)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-surface/85 text-foreground/70 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand-400 hover:text-brand-600"
-                  aria-label="Close AI assistant"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <OptionHelpToggle className="text-sm font-semibold" />
+                  <button
+                    {...help('Close the AI Assistant and return to this tab.')}
+                    onClick={closeAssistant}
+                    autoFocus
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-surface/85 text-foreground/70 shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand-400 hover:text-brand-600"
+                    aria-label="Close AI assistant"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
+              {!isDesktopLayout && (
+                <div className="mt-2 flex gap-2" role="group" aria-label="Assistant view">
+                  <button type="button" aria-pressed={mobilePanel === 'chat'} onClick={() => setMobilePanel('chat')}
+                    {...help('Open the conversation and message box.')}
+                    className="rounded-lg border border-border px-3 py-2 text-sm font-semibold aria-pressed:border-brand-500 aria-pressed:bg-surface-hover">
+                    Conversation
+                  </button>
+                  <button type="button" aria-pressed={mobilePanel === 'insights'} onClick={() => setMobilePanel('insights')}
+                    {...help('Open dataset, model, and metrics insights.')}
+                    className="rounded-lg border border-border px-3 py-2 text-sm font-semibold aria-pressed:border-brand-500 aria-pressed:bg-surface-hover">
+                    Insights
+                  </button>
+                </div>
+              )}
             </header>
 
-            <div
-              className={cn(
-                'flex min-h-0 flex-1 gap-3 overflow-hidden p-3 md:p-4',
-                !isDesktopLayout && 'flex-col overflow-y-auto'
-              )}
-            >
+            <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3 md:p-4">
               <aside
                 className={cn(
-                  'min-h-0 rounded-[32px] border p-4 shadow-[0_16px_45px_rgba(15,23,42,0.08)] backdrop-blur-xl lg:w-[430px] xl:w-[470px]',
+                  'min-h-0 min-w-0 flex-1 rounded-[32px] border p-4 shadow-[0_16px_45px_rgba(15,23,42,0.08)] backdrop-blur-xl lg:w-[430px] lg:flex-none xl:w-[470px]',
+                  !isDesktopLayout && mobilePanel !== 'insights' && 'hidden',
                   darkMode
                     ? 'border-white/8 bg-slate-950/50'
                     : 'border-white/65 bg-white/74'
@@ -557,6 +580,7 @@ export default function AIAssistantDrawer() {
                     <div className="mt-4 grid gap-3">
                       <InsightCard
                         title="Dataset Insight"
+                        tooltip="Summarize the current dataset and identify patterns or issues to inspect."
                         description="Summarize structure, quality signals, and likely ML use cases."
                         icon={<Sparkles size={17} />}
                         content={schemaInsight.content}
@@ -569,6 +593,7 @@ export default function AIAssistantDrawer() {
                       />
                       <InsightCard
                         title="Model Recommendation"
+                        tooltip="Suggest algorithms for the current dataset and task."
                         description="Recommend promising algorithms from the current dataset setup."
                         icon={<Brain size={17} />}
                         content={modelRec.content}
@@ -581,7 +606,8 @@ export default function AIAssistantDrawer() {
                       />
                       <InsightCard
                         title="Metrics Interpretation"
-                        description="Translate the latest evaluation metrics into plain language."
+                        tooltip="Explain the selected run’s held-out results and training cross-validation."
+                        description="See cross-validation and held-out results for the selected run."
                         icon={<Activity size={17} />}
                         content={metricsInsight.content}
                         ok={metricsInsight.ok}
@@ -597,7 +623,8 @@ export default function AIAssistantDrawer() {
               </aside>
 
               <section className={cn(
-                'min-h-0 flex-1 rounded-[32px] border shadow-[0_18px_50px_rgba(15,23,42,0.1)] backdrop-blur-xl',
+                'min-h-0 min-w-0 flex-1 rounded-[32px] border shadow-[0_18px_50px_rgba(15,23,42,0.1)] backdrop-blur-xl',
+                !isDesktopLayout && mobilePanel !== 'chat' && 'hidden',
                 darkMode
                   ? 'border-white/8 bg-slate-950/55'
                   : 'border-slate-200/70 bg-white/78'
@@ -628,7 +655,7 @@ export default function AIAssistantDrawer() {
                           {currentPresetSection.prompts.map((starter, index) => (
                             <button
                               key={`${currentPresetSection.label}-${index}`}
-                              onClick={() => send(starter)}
+                              {...help(loading ? "Wait for the assistant’s reply." : `Send this preset question about ${currentPresetSection.label.toLowerCase()}.`)} onClick={() => send(starter)}
                               className="shrink-0 rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700 transition-all hover:-translate-y-0.5 hover:border-brand-400/60 hover:bg-surface dark:border-brand-800 dark:bg-brand-950/50 dark:text-brand-200"
                             >
                               {starter}
@@ -639,7 +666,7 @@ export default function AIAssistantDrawer() {
                     )}
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 custom-scrollbar">
+                  <div role="log" aria-label="Conversation messages" className="min-h-0 flex-1 overflow-y-auto px-5 py-4 custom-scrollbar">
                     <div className="flex flex-col gap-4">
                       {messages.map((msg, i) => (
                         <MessageBubble
@@ -673,6 +700,8 @@ export default function AIAssistantDrawer() {
                     <div className="rounded-[24px] border border-border/70 bg-surface/90 p-2.5 shadow-[0_10px_30px_rgba(15,23,42,0.06)]">
                       <div className="flex gap-3">
                         <textarea
+                          aria-label="Question for the AI Assistant"
+                          {...help('Ask about your data, models, metrics, or next step. Enter sends and Shift+Enter starts a new line.')}
                           value={input}
                           onChange={e => setInput(e.target.value)}
                           onKeyDown={e => {
@@ -682,14 +711,14 @@ export default function AIAssistantDrawer() {
                             }
                           }}
                           placeholder="Ask about your data, models, metrics, or next best step..."
-                          className="min-h-[62px] flex-1 resize-none bg-transparent px-1 py-1 text-sm leading-6 text-foreground outline-none placeholder:text-slate-400"
+                          className="min-h-[62px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm leading-6 text-foreground outline-none placeholder:text-slate-400"
                           rows={Math.min(5, Math.max(2, input.split('\n').length))}
                         />
 
                         <button
-                          onClick={() => send(input)}
-                          disabled={loading || !input.trim()}
-                          className="flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-brand-500 to-brand-600 px-5 text-sm font-semibold text-white shadow-lg shadow-brand-500/20 transition-all hover:-translate-y-0.5 hover:from-brand-600 hover:to-brand-700 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-55"
+                          {...help(loading ? "Wait for the assistant’s reply." : !input.trim() ? "Write a question to enable Send." : "Send your question to the AI Assistant.")} onClick={() => send(input)}
+                          aria-disabled={loading || !input.trim()}
+                          className="flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-brand-500 to-brand-600 px-5 text-sm font-semibold text-white shadow-lg shadow-brand-500/20 transition-all hover:-translate-y-0.5 hover:from-brand-600 hover:to-brand-700 aria-disabled:translate-y-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-55"
                         >
                           <Send size={17} />
                           <span>Send</span>
@@ -822,20 +851,23 @@ function MessageBubble({
             </p>
 
             {!isUser && (
-              <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                 <ActionChip
                   icon={<Copy size={12} />}
                   label="Copy"
+                  tooltip="Copy the assistant’s message to the clipboard."
                   onClick={() => onCopy(message.content, 'Message copied')}
                 />
                 <ActionChip
                   icon={<Wand2 size={12} />}
                   label="Simpler"
+                  tooltip="Ask the assistant to explain this answer in simpler language."
                   onClick={() => onAction('simpler', message.content)}
                 />
                 <ActionChip
                   icon={<ListChecks size={12} />}
                   label="Steps"
+                  tooltip="Ask the assistant to turn this answer into a checklist."
                   onClick={() => onAction('steps', message.content)}
                 />
               </div>
@@ -850,6 +882,7 @@ function MessageBubble({
 function InsightCard({
   title,
   description,
+  tooltip,
   icon,
   content,
   ok,
@@ -861,6 +894,7 @@ function InsightCard({
 }: {
   title: string
   description: string
+  tooltip: string
   icon: ReactNode
   content: string
   ok: boolean | null
@@ -884,7 +918,8 @@ function InsightCard({
       <button
         type="button"
         onClick={onClick}
-        disabled={disabled || loading}
+        aria-disabled={disabled || loading}
+        {...help(loading ? "This insight is being generated." : disabled ? disabledReason ?? tooltip : tooltip)}
         className={cn(
           'w-full text-left transition-all',
           !disabled && !loading && 'hover:-translate-y-0.5',
@@ -930,6 +965,7 @@ function InsightCard({
               <ActionChip
                 icon={<Send size={12} />}
                 label="Use in chat"
+                tooltip="Fill the message box with this insight and a follow-up question."
                 onClick={onUse}
               />
             </div>
@@ -937,11 +973,6 @@ function InsightCard({
         </motion.div>
       )}
 
-      {disabled && disabledReason && (
-        <div className="pointer-events-none absolute left-4 right-4 top-full z-10 mt-2 translate-y-1 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 opacity-0 shadow-lg transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100 dark:border-amber-900/60 dark:bg-amber-950/90 dark:text-amber-200">
-          {disabledReason}
-        </div>
-      )}
     </div>
   )
 }
@@ -949,16 +980,18 @@ function InsightCard({
 function ActionChip({
   icon,
   label,
+  tooltip,
   onClick,
 }: {
   icon: ReactNode
   label: string
+  tooltip: string
   onClick: () => void
 }) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      {...help(tooltip)} onClick={onClick}
       className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface px-2.5 py-1 text-[11px] font-semibold text-foreground/85 shadow-sm transition-all hover:border-brand-300 hover:text-brand-600"
     >
       {icon}

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { applyStep, undoStep, resetData, selectFeaturesBody } from '../api/client'
 import { useSessionStore, useUIStore } from '../store'
 import DropdownSelect from '../components/DropdownSelect'
+import { help, taskHelp, taskOptions, uploadHelp } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 import {
   Settings2, ArrowRight, Undo2, RotateCcw, BoxSelect,
@@ -14,35 +15,35 @@ const STEP_GROUPS = [
     label: 'Missing Values',
     icon: SearchX,
     steps: [
-      { id: 'fill_mean', label: 'Fill Mean' },
-      { id: 'fill_median', label: 'Fill Median' },
-      { id: 'fill_mode', label: 'Fill Mode' },
-      { id: 'drop_nulls', label: 'Drop Nulls' },
+      { id: 'fill_mean', label: 'Fill Mean', description: "Replace missing numeric values with the training column’s mean." },
+      { id: 'fill_median', label: 'Fill Median', description: "Replace missing numeric values with the training column’s median." },
+      { id: 'fill_mode', label: 'Fill Mode', description: "Replace missing values with the most common value in the training column." },
+      { id: 'drop_nulls', label: 'Drop Nulls', description: "Drop training rows with missing values in the selected columns." },
     ],
   },
   {
     label: 'Encoding',
     icon: Layers,
     steps: [
-      { id: 'encode_label', label: 'Label Encode' },
-      { id: 'encode_onehot', label: 'One-Hot Encode' },
+      { id: 'encode_label', label: 'Label Encode', description: "Assign each category in a column an integer code." },
+      { id: 'encode_onehot', label: 'One-Hot Encode', description: "Represent categories with separate indicator columns." },
     ],
   },
   {
     label: 'Scaling',
     icon: Wand2,
     steps: [
-      { id: 'scale_standard', label: 'Standard Scale' },
-      { id: 'scale_minmax', label: 'MinMax Scale' },
-      { id: 'scale_robust', label: 'Robust Scale' },
+      { id: 'scale_standard', label: 'Standard Scale', description: "Center each numeric feature and scale it by its training standard deviation." },
+      { id: 'scale_minmax', label: 'MinMax Scale', description: "Scale numeric features to a 0–1 range using the training minimum and maximum." },
+      { id: 'scale_robust', label: 'Robust Scale', description: "Scale around the training median using the interquartile range to reduce the effect of outliers." },
     ],
   },
   {
     label: 'Outliers',
     icon: Target,
     steps: [
-      { id: 'remove_outliers_iqr', label: 'Remove IQR Outliers' },
-      { id: 'remove_outliers_zscore', label: 'Remove Z-Score Outliers' },
+      { id: 'remove_outliers_iqr', label: 'Remove IQR Outliers', description: "Remove training rows with selected numeric values outside the interquartile range fences." },
+      { id: 'remove_outliers_zscore', label: 'Remove Z-Score Outliers', description: "Remove training rows whose selected numeric values are too many standard deviations from the mean." },
     ],
   },
 ]
@@ -59,10 +60,13 @@ export default function PreprocessPage() {
   const notify = useUIStore((s) => s.notify)
 
   const [selectedCols, setSelectedCols] = useState<string[]>([])
-  const [targetCol, setTargetCol] = useState('')
-  const [taskType, setTaskType] = useState('classification')
+  const [targetCol, setTargetCol] = useState(session?.target_col ?? '')
+  const [taskType, setTaskType] = useState(session?.task_type ?? 'classification')
   const [loading, setLoading] = useState(false)
-  const [stepCount, setStepCount] = useState(0)
+  const [stepCount, setStepCount] = useState(steps.length)
+  const [featureCols, setFeatureCols] = useState<string[]>(session?.feature_cols ?? [])
+  const selectedFeatures = featureCols.filter(col => col !== targetCol)
+  const setupHint = !targetCol ? 'Choose a target column to continue.' : !selectedFeatures.length ? 'Choose at least one raw model input to continue.' : null
   const shownRows = Math.min(preview.length, previewRowLimit)
 
   if (!session) {
@@ -73,7 +77,7 @@ export default function PreprocessPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Please upload a dataset to start preprocessing.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Upload Dataset
         </a>
       </div>
@@ -101,6 +105,7 @@ export default function PreprocessPage() {
       const res = await undoStep(session.session_id)
       updatePreview(res.data)
       setStepCount(res.data.steps_remaining)
+      setSteps(res.data.steps)
       notify('info', res.data.message)
     } catch (e: any) {
       notify('error', e?.response?.data?.detail || 'Undo failed')
@@ -125,13 +130,12 @@ export default function PreprocessPage() {
   }
 
   const confirmFeatureSelection = async () => {
-    if (!targetCol) { notify('error', 'Select a target column'); return }
-    if (selectedCols.length === 0) { notify('error', 'Select at least one feature column'); return }
+    if (setupHint || loading) return
     setLoading(true)
     try {
-      await selectFeaturesBody(session.session_id, selectedCols, targetCol, taskType)
-      setFeatureSelection(selectedCols, targetCol, taskType)
-      notify('success', `${selectedCols.length} features → target "${targetCol}"`)
+      await selectFeaturesBody(session.session_id, selectedFeatures, targetCol, taskType)
+      setFeatureSelection(selectedFeatures, targetCol, taskType)
+      notify('success', `${selectedFeatures.length} features → target "${targetCol}"`)
       navigate('/train')
     } catch (e: any) {
       notify('error', e?.response?.data?.detail || 'Feature selection failed')
@@ -141,6 +145,7 @@ export default function PreprocessPage() {
   }
 
   const cols = session.column_names || []
+  const rawCols = session.raw_column_names ?? cols
   const previewCols = preview.length > 0 ? Object.keys(preview[0]) : cols
 
   return (
@@ -160,14 +165,14 @@ export default function PreprocessPage() {
 
         <div className="flex gap-2">
           <button
-            onClick={undo} disabled={loading || stepCount === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 disabled:opacity-50 border border-amber-500/20 rounded-xl text-sm font-semibold transition-all"
+            {...help(loading ? "Please wait for the preprocessing update." : stepCount === 0 ? "Apply a transformation before undoing it." : "Remove the most recent transformation.")} onClick={undo} aria-disabled={loading || stepCount === 0}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 aria-disabled:opacity-50 border border-amber-500/20 rounded-xl text-sm font-semibold transition-all"
           >
             <Undo2 size={16} /> Undo Step
           </button>
           <button
-            onClick={reset} disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 bg-red-500/10 text-red-600 hover:bg-red-500/20 disabled:opacity-50 border border-red-500/20 rounded-xl text-sm font-semibold transition-all"
+            {...help(loading ? "Please wait for the preprocessing update." : "Clear all transformations and restore the original preview.")} onClick={reset} aria-disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 bg-red-500/10 text-red-600 hover:bg-red-500/20 aria-disabled:opacity-50 border border-red-500/20 rounded-xl text-sm font-semibold transition-all"
           >
             <RotateCcw size={16} /> Reset All
           </button>
@@ -184,21 +189,22 @@ export default function PreprocessPage() {
             <div className="p-4 bg-surface-hover/50 border-b border-border flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BoxSelect size={18} className="text-brand-500" />
-                <h3 className="font-bold text-foreground text-sm tracking-wide uppercase">Select Columns</h3>
+                <h3 className="font-bold text-foreground text-sm tracking-wide uppercase">Columns for the next transform</h3>
               </div>
               <div className="flex gap-1.5">
-                <button onClick={() => setSelectedCols(cols)} className="text-[10px] bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 hover:bg-brand-500/20 dark:hover:bg-brand-500/30 px-3 py-1.5 rounded-md font-bold uppercase transition-colors">All</button>
-                <button onClick={() => setSelectedCols([])} className="text-[10px] bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 hover:bg-brand-500/20 dark:hover:bg-brand-500/30 px-3 py-1.5 rounded-md font-bold uppercase transition-colors">None</button>
+                <button {...help("Select all columns for the next transformation.")} onClick={() => setSelectedCols(cols)} className="text-[10px] bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 hover:bg-brand-500/20 dark:hover:bg-brand-500/30 px-3 py-1.5 rounded-md font-bold uppercase transition-colors">All</button>
+                <button {...help("Clear the columns selected for the next transformation.")} onClick={() => setSelectedCols([])} className="text-[10px] bg-brand-500/10 text-brand-600 dark:bg-brand-500/20 dark:text-brand-400 hover:bg-brand-500/20 dark:hover:bg-brand-500/30 px-3 py-1.5 rounded-md font-bold uppercase transition-colors">None</button>
               </div>
             </div>
             <div className="p-2 overflow-y-auto custom-scrollbar flex-1">
               {cols.map((col) => (
-                <label key={col} className="flex items-center gap-3 p-2 hover:bg-surface-hover rounded-lg cursor-pointer transition-colors group">
+                <label key={col} {...help(`Include ${col} in the next transformation.`)} className="flex items-center gap-3 p-2 hover:bg-surface-hover rounded-lg cursor-pointer transition-colors group">
                   <div className="relative flex items-center justify-center">
                     <input
                       type="checkbox"
                       className="peer appearance-none w-5 h-5 border-2 border-border rounded checked:bg-brand-500 checked:border-brand-500 transition-colors"
                       checked={selectedCols.includes(col)}
+                      {...help(`Include ${col} in the next transformation.`)}
                       onChange={(e) => setSelectedCols(e.target.checked ? [...selectedCols, col] : selectedCols.filter(c => c !== col))}
                     />
                     <CheckSquare size={14} className="absolute text-white opacity-0 peer-checked:opacity-100 pointer-events-none" strokeWidth={3} />
@@ -227,8 +233,8 @@ export default function PreprocessPage() {
                     <div className="grid grid-cols-2 gap-2">
                       {group.steps.map((s) => (
                         <button
-                          key={s.id} disabled={loading} onClick={() => apply(s.id)}
-                          className="p-2.5 bg-surface-hover hover:bg-brand-500/10 border border-border hover:border-brand-500/50 rounded-xl text-left transition-all group relative overflow-hidden disabled:opacity-50 disabled:cursor-not-allowed"
+                          {...help(loading ? "Please wait for the preprocessing update." : s.description)} key={s.id} aria-disabled={loading} onClick={() => apply(s.id)}
+                          className="p-2.5 bg-surface-hover hover:bg-brand-500/10 border border-border hover:border-brand-500/50 rounded-xl text-left transition-all group relative overflow-hidden aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
                         >
                           <span className="text-xs font-semibold text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400 relative z-10">{s.label}</span>
                           <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-all transform group-hover:translate-x-0 -translate-x-2">
@@ -260,7 +266,11 @@ export default function PreprocessPage() {
                   onChange={setTargetCol}
                   ariaLabel="Target column"
                   placeholder="-- Required --"
-                  options={[{ value: '', label: '-- Required --' }, ...cols.map((c) => ({ value: c, label: c }))]}
+                  description="Choose the original column the model should predict."
+                  options={[
+                    { value: '', label: '-- Required --', description: 'Clear the target selection.' },
+                    ...rawCols.map(c => ({ value: c, label: c, description: `Predict the values in ${c}.` })),
+                  ]}
                   buttonClassName="w-full"
                 />
               </div>
@@ -271,25 +281,37 @@ export default function PreprocessPage() {
                   value={taskType}
                   onChange={setTaskType}
                   ariaLabel="Task type"
-                  options={[
-                    { value: 'classification', label: 'Classification' },
-                    { value: 'regression', label: 'Regression' },
-                  ]}
+                  description={taskHelp}
+                  options={taskOptions}
                   buttonClassName="w-full"
                 />
               </div>
 
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-semibold">Raw model inputs</legend>
+                <p className="text-sm text-muted">Choose the original columns your model will receive. {selectedFeatures.length} selected.</p>
+                {rawCols.filter(col => col !== targetCol).map((col) => (
+                  <label key={col} {...help(`Use ${col} as an input to the saved model.`)} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={featureCols.includes(col)} {...help(`Use ${col} as an input to the saved model.`)}
+                      onChange={event => setFeatureCols(current => event.target.checked
+                        ? [...current, col] : current.filter(entry => entry !== col))} />
+                    {col}
+                  </label>
+                ))}
+              </fieldset>
+
               <div className="pt-2">
+                {setupHint && <p className="mb-2 text-sm text-muted">{setupHint}</p>}
                 <button
-                  onClick={confirmFeatureSelection} disabled={loading}
+                  {...help(loading ? "Your training configuration is being saved." : setupHint ?? "Save the target, task type, and model inputs, then open Train.")} onClick={confirmFeatureSelection} aria-disabled={loading || !!setupHint}
                   className={cn(
                     "w-full py-3.5 px-4 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]",
-                    loading
+                      (loading || setupHint)
                       ? "bg-slate-200 dark:bg-slate-800 text-slate-400"
                       : "bg-brand-500 hover:bg-brand-600 text-white shadow-brand-500/25 border border-brand-400"
                   )}
                 >
-                  Confirm & Start Training
+                  Save Selection & Continue
                   <ArrowRight size={18} />
                 </button>
               </div>
@@ -312,9 +334,10 @@ export default function PreprocessPage() {
                 <span className="text-slate-500 ml-2">— {stepCount} transformation{stepCount !== 1 && 's'} applied</span>
               </div>
             </div>
-            <div className="flex gap-4 font-medium">
+            <div className="flex flex-wrap gap-2 sm:gap-4 font-medium">
               <span className="text-slate-500">Columns: <span className="text-foreground">{previewCols.length}</span></span>
-              <span className="text-slate-500">Selected Features: <span className="text-brand-500">{selectedCols.length}</span></span>
+              <span className="text-muted">Transform columns: <span className="text-foreground">{selectedCols.length}</span></span>
+              <span className="text-muted">Model inputs: <span className="text-foreground">{selectedFeatures.length}</span></span>
             </div>
           </div>
 

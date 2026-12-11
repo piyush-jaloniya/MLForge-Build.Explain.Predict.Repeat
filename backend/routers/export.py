@@ -1,16 +1,20 @@
 """
 backend/routers/export.py
-Endpoints: /model/{run_id}, /powerbi/{run_id}
+Download trained models and evaluation data.
 """
 from __future__ import annotations
-import io, os, sys
+import io
+import json
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parents[2]))
+from tempfile import SpooledTemporaryFile
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 import pandas as pd
+from starlette.background import BackgroundTask
 
+from backend.routers.predict import completed_run
+from ml_engine.evaluation import powerbi
 from ml_engine.models.registry import registry
 
 router = APIRouter(prefix="/api/export", tags=["export"])
@@ -34,13 +38,11 @@ async def export_model(run_id: str):
 
 @router.get("/powerbi/{run_id}")
 async def export_powerbi(run_id: str):
-    """Export predictions CSV + model metadata for Power BI consumption."""
+    """Export model metadata and scalar metrics as a one-row CSV."""
     rec = registry.get(run_id)
     if not rec or rec.status != "complete":
         raise HTTPException(404, "Run not found or not complete")
 
-    # Build metadata CSV
-    import json
     meta = {
         "run_id": run_id,
         "model_name": rec.model_name,
@@ -58,4 +60,31 @@ async def export_powerbi(run_id: str):
         out,
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=powerbi_meta_{run_id[:8]}.csv"},
+    )
+
+
+@router.get("/powerbi/{run_id}/evaluation")
+def export_powerbi_evaluation(run_id: str):
+    rec = completed_run(run_id)
+    guide_path = Path(powerbi.__file__).with_name("powerbi_import_guide.txt")
+    archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        powerbi.write_evaluation_zip(archive, rec, guide_path)
+        content_length = archive.tell()
+        archive.seek(0)
+    except powerbi.EvaluationExportUnavailable as exc:
+        archive.close()
+        raise HTTPException(
+            409, "This run has no usable saved evaluation. Retrain it for a Power BI evaluation ZIP."
+        ) from exc
+    except Exception:
+        archive.close()
+        raise
+
+    filename = f"powerbi_evaluation_{rec.run_id[:8]}.zip"
+    return StreamingResponse(
+        iter(lambda: archive.read(1024 * 1024), b""),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Content-Length": str(content_length)},
+        background=BackgroundTask(archive.close),
     )

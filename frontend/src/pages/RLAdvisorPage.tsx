@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { useSessionStore, useUIStore } from '../store'
 import DropdownSelect from '../components/DropdownSelect'
 import api from '../api/client'
+import { explain, help, modelHelp, taskHelp, taskOptions, uploadHelp } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 import { Sparkles, BrainCircuit, Loader2, ArrowRight, Activity, Cpu } from 'lucide-react'
 
@@ -37,7 +38,7 @@ export default function RLAdvisorPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Please upload a dataset to receive model recommendations.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Upload Dataset
         </a>
       </div>
@@ -83,7 +84,7 @@ export default function RLAdvisorPage() {
             RL Model Advisor
           </h1>
           <p className="text-slate-500 mt-2 font-medium max-w-2xl">
-            Thompson Sampling bandit dynamically learns from your training results to recommend the best algorithms for your specific dataset.
+            Get algorithm suggestions informed by recorded training outcomes for the selected task.
           </p>
         </div>
       </div>
@@ -94,19 +95,19 @@ export default function RLAdvisorPage() {
           <label className="text-xs font-bold uppercase tracking-wider text-slate-500">Task Type</label>
           <DropdownSelect
             value={taskType}
-            onChange={setTaskType}
+            onChange={value => { setTaskType(value); setRecs([]); setState(null) }}
+            disabled={loading}
+            disabledDescription="Wait for the recommendations to finish."
             ariaLabel="Task type"
-            options={[
-              { value: 'classification', label: 'Classification' },
-              { value: 'regression', label: 'Regression' },
-            ]}
+            description={taskHelp}
+            options={taskOptions}
             buttonClassName="px-4 py-2.5"
           />
         </div>
 
         <button
-          onClick={loadRecs} disabled={loading}
-          className="flex items-center gap-2 px-6 py-2.5 bg-brand-500 hover:bg-brand-600 border border-brand-400 text-white rounded-xl text-sm font-bold transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
+          {...help(loading ? "Model suggestions are being calculated." : "Get model suggestions for the selected task using recorded training outcomes.")} onClick={loadRecs} aria-disabled={loading}
+          className="flex items-center gap-2 px-6 py-2.5 bg-brand-500 hover:bg-brand-600 border border-brand-400 text-white rounded-xl text-sm font-bold transition-all shadow-sm active:scale-[0.98] aria-disabled:opacity-50"
         >
           {loading ? <Loader2 size={18} className="animate-spin" /> : <BrainCircuit size={18} />}
           {loading ? 'Analyzing...' : 'Generate Recommendations'}
@@ -150,15 +151,15 @@ export default function RLAdvisorPage() {
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-3">
                       <span className="text-2xl drop-shadow-sm">{rankEmoji(i)}</span>
-                      <span className="font-bold text-lg text-foreground tracking-tight">
+                      <span {...explain(modelHelp(rec.model_name))} className="font-bold text-lg text-foreground tracking-tight">
                         {rec.model_name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
                       </span>
                     </div>
                     <div className="text-right flex flex-col items-end">
-                      <div className={cn("text-sm font-bold tracking-tight", rankColor(i))}>
+                      <div {...explain("Estimated win rate from recorded outcomes and the advisor’s prior.")} className={cn("text-sm font-bold tracking-tight", rankColor(i))}>
                         E[Win Rate]: {(rec.expected_win_rate * 100).toFixed(1)}%
                       </div>
-                      <div className="text-xs font-semibold text-slate-400 mt-0.5">
+                      <div {...explain("The share of samples where this algorithm had the highest estimated win rate.")} className="text-xs font-semibold text-slate-400 mt-0.5">
                         Confidence: {(rec.confidence * 100).toFixed(1)}%
                       </div>
                     </div>
@@ -175,8 +176,8 @@ export default function RLAdvisorPage() {
 
                   {i === 0 && (
                     <div className="mt-4 pt-4 border-t border-amber-500/10">
-                      <a href="/train" className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-all shadow-sm active:scale-95">
-                        Train this model <ArrowRight size={14} />
+                      <a {...help("Open Train to select and train this suggested algorithm.")} href="/train" className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-all shadow-sm active:scale-95">
+                        Open Train <ArrowRight size={14} />
                       </a>
                     </div>
                   )}
@@ -191,14 +192,17 @@ export default function RLAdvisorPage() {
               <h2 className="text-lg font-bold text-foreground mb-4 flex items-center gap-2">
                 <Cpu size={20} className="text-brand-500" />
                 Bandit Posterior
-                <span className="ml-2 px-2 py-0.5 bg-brand-500/10 text-brand-500 rounded text-xs font-semibold uppercase tracking-wider">
+                <span {...explain("The number of training outcomes recorded for this task.")} className="ml-2 px-2 py-0.5 bg-brand-500/10 text-brand-500 rounded text-xs font-semibold uppercase tracking-wider">
                   {state.history_len} recorded outcomes
                 </span>
               </h2>
 
               <div className="bg-surface border border-border rounded-2xl overflow-hidden shadow-sm">
                 <div className="grid grid-cols-[140px_1fr_50px_50px] gap-4 px-5 py-3 bg-surface-hover/50 border-b border-border text-[10px] font-bold text-slate-500 uppercase tracking-widest text-left">
-                  <span>Model</span><span>Posterior Mean Win Rate</span><span className="text-center">α</span><span className="text-center">β</span>
+                  <span>Model</span>
+                  <span {...explain('Estimated win rate after updating the prior with recorded outcomes.')}>Posterior Mean Win Rate</span>
+                  <span {...explain('Alpha is the prior plus evidence from successful training outcomes.')} className="text-center">α</span>
+                  <span {...explain('Beta is the prior plus evidence from less successful training outcomes.')} className="text-center">β</span>
                 </div>
 
                 <div className="divide-y divide-border/50">
@@ -228,7 +232,7 @@ export default function RLAdvisorPage() {
               <div className="mt-4 p-5 bg-emerald-500/5 border border-emerald-500/20 rounded-2xl">
                 <h4 className="text-xs font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-2">How it works</h4>
                 <p className="text-xs text-foreground/70 leading-relaxed">
-                  Each model maintains a Beta(α, β) prior distribution. α increases on successful training outcomes (high metric), while β increases on poor outcomes. The mean α/(α+β) represents the estimated win rate. Thompson Sampling probabilistically selects models by drawing from these distributions—perfectly balancing exploration of new models with exploitation of known good ones.
+                  Each model maintains a Beta(α, β) prior distribution. α increases on successful training outcomes (high metric), while β increases on poor outcomes. The mean α/(α+β) represents the estimated win rate. Thompson Sampling probabilistically selects models by drawing from these distributions to try less-tested models while favoring those with stronger recorded results.
                 </p>
               </div>
             </div>
@@ -243,11 +247,12 @@ export default function RLAdvisorPage() {
           </div>
           <h2 className="text-2xl font-bold text-foreground mb-2">Thompson Sampling Bandit</h2>
           <p className="text-slate-500 max-w-lg mb-8 leading-relaxed">
-            The intelligent advisor uses Bayesian Beta-Bernoulli bandits to learn exactly which standard machine learning algorithms perform best for your dataset characteristics. It automatically updates its knowledge base after every training run you perform.
+            Choose a task and generate suggestions. The advisor uses recorded outcomes when available and starts with a prior when the task has no saved outcomes.
           </p>
           <button
-            onClick={loadRecs}
-            className="px-6 py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-md shadow-brand-500/20 transition-all flex items-center gap-2"
+            {...help(loading ? "Model suggestions are being calculated." : "Get model suggestions for the selected task using recorded training outcomes.")} onClick={loadRecs}
+            aria-disabled={loading}
+            className="aria-disabled:opacity-50 px-6 py-3 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-md shadow-brand-500/20 transition-all flex items-center gap-2"
           >
             <Sparkles size={18} /> Initialize Analysis
           </button>

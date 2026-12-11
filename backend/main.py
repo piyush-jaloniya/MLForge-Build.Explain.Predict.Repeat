@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import get_settings
+from backend.auth import router as auth_router, scope_request
 from backend.db.database import create_tables
 from backend.routers.data import router as data_router
 from backend.routers.preprocess import router as preprocess_router
@@ -39,16 +40,19 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Startup / shutdown lifecycle."""
     logger.info("ML Platform starting up...")
-    if settings.secret_key == "dev_secret_key_change_in_prod":
-        import os
-        if os.getenv("ENV", "development") == "production":
-            raise RuntimeError("FATAL: secret_key must be changed from default in production!")
-        else:
-            logger.warning("Using default secret_key — set SECRET_KEY env var before deploying to production!")
+    if settings.env == "production" or settings.access_tokens:
+        if len(settings.secret_key) < 32 or settings.secret_key.startswith(("dev_", "change_me")):
+            raise RuntimeError("Configure a strong SECRET_KEY for protected workspaces.")
+        if not settings.access_tokens or any(len(token.get_secret_value()) < 32 for token in settings.access_tokens.values()):
+            raise RuntimeError("Configure ACCESS_TOKENS with a unique high-entropy token for each production account.")
+        if len({token.get_secret_value() for token in settings.access_tokens.values()}) != len(settings.access_tokens):
+            raise RuntimeError("Production account tokens must be unique.")
     create_tables()
     settings.experiments_path.mkdir(parents=True, exist_ok=True)
-    logger.info(f"Database: {settings.database_url}")
-    logger.info(f"MLflow:   {settings.mlflow_tracking_uri}")
+    from ml_engine.models.registry import registry
+    registry.recover_interrupted()
+    from backend.routers.hyperopt import recover_tuning_jobs
+    recover_tuning_jobs()
     yield
     logger.info("ML Platform shutting down.")
 
@@ -94,7 +98,11 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
+app.middleware("http")(scope_request)
+
+
 # ── Routers ───────────────────────────────────────────────────────────────────
+app.include_router(auth_router)
 app.include_router(data_router)
 app.include_router(preprocess_router)
 app.include_router(train_router)
@@ -113,8 +121,6 @@ async def health():
     return {
         "status": "ok",
         "version": "1.0.0",
-        "database": settings.database_url,
-        "mlflow": settings.mlflow_tracking_uri,
     }
 
 

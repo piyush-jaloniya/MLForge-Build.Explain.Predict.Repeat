@@ -1,0 +1,130 @@
+MLFORGE EVALUATION DATA IN POWER BI DESKTOP
+==========================================
+
+1. Extract the ZIP
+------------------
+Use Extract All and keep the extracted CSV files together in a local folder.
+Each ZIP is for one completed run. It contains:
+
+  runs.csv                 One row with the run, split, and held-out metrics.
+  cv_folds.csv             One row per training cross-validation fold.
+  predictions.csv          One row per held-out sample.
+  class_probabilities.csv  One row per sample and class, when supported.
+
+For regression or a classifier without probabilities, skip the probability
+table and its relationship. A blank metric or prediction field means it is
+unavailable or does not apply to that task.
+
+2. Import the CSV files and set their types
+-----------------------------------------
+1) In Power BI Desktop, open a blank report. Choose Home > Get data > Text/CSV.
+2) Select runs.csv. In the preview, check that the delimiter is Comma and the
+   file origin is UTF-8 (65001). Choose Transform Data.
+3) In Power Query, rename the query to runs. If the preview shows Column1,
+   Column2, and so on, use Home > Use First Row as Headers once.
+4) In Power Query, use Home > New source or Get data > Text/CSV to import
+   cv_folds.csv and predictions.csv. Import class_probabilities.csv if present.
+   Name the queries after their file names without the .csv extension.
+5) Check these column types. Replace any automatic Changed Type step that has
+   interpreted an identifier or label as a number.
+
+   Text
+     All run_id, evaluation_id, dataset_id, and prediction_key columns.
+     dataset_filename, model_name, task_type, target_col, split_strategy,
+     metric_name, actual_label, predicted_label, and class_label.
+
+   Whole Number
+     train_rows, holdout_rows, fold, and source_row.
+
+   Decimal Number
+     Every heldout_ metric, training_job_seconds, score, actual_value,
+     predicted_value, residual, and probability.
+
+   Date/Time/Timezone
+     completed_at_utc.
+
+   Decimal points in the files use a period. If numeric conversion fails or
+   changes a value, right-click the affected column header in Power Query and
+   select Change Type > Using Locale. Choose Decimal Number and English
+   (United States).
+6) Select Home > Close & Apply to load the tables.
+
+3. Create the model relationships
+---------------------------------
+Open Model view and choose Manage relationships > New for each row below.
+Select the table and column shown on each side. If Power BI already detected
+a relationship, edit it to match the settings below.
+
+   One side (1)                    Many side (*)
+   runs[run_id]                    cv_folds[run_id]
+   runs[run_id]                    predictions[run_id]
+   predictions[prediction_key]     class_probabilities[prediction_key]
+
+Use One to many (1:*) if you select the one side first. When the dialog shows
+the many side first, its equivalent is Many to one (*:1). Set Cross-filter
+direction to Single, flowing from the one side to the many side. Check
+Make this relationship active for all relationships.
+
+Use prediction_key to link probabilities. It combines the run ID and source
+row. source_row is a zero-based position in the original data and can repeat
+across runs. Keep the single filter path through predictions by removing any
+autodetected direct relationship from runs to class_probabilities.
+
+4. Build a classification report
+--------------------------------
+1) Add a slicer with runs[run_id]. Select one run while building the report.
+2) Add cards for held-out accuracy, F1, and ROC AUC. For example, use
+   Modeling > New measure to create the following measures:
+
+   Held-out Accuracy = SELECTEDVALUE(runs[heldout_accuracy])
+   Held-out F1 = SELECTEDVALUE(runs[heldout_f1_weighted])
+   Held-out ROC AUC = SELECTEDVALUE(runs[heldout_auc_roc])
+   Mean Training CV = AVERAGE(cv_folds[score])
+   Held-out Rows = COUNTROWS(predictions)
+
+   Place each measure in a card. Format accuracy and classification CV as
+   Percentage. For multiple runs, put run_id on a table or chart so each
+   value stays tied to its run, and filter to one CV metric at a time.
+3) Add a column chart. Put cv_folds[fold] on the X-axis and the average of
+   cv_folds[score] on the Y-axis. Label it Training cross-validation. Keep the
+   held-out accuracy card separate.
+4) Add a Matrix. Place predictions[actual_label] in Rows,
+   predictions[predicted_label] in Columns, and Held-out Rows in Values.
+   The diagonal shows correct classifications. The other cells show errors.
+5) To inspect a sample's probabilities, add a table with prediction_key,
+   class_label, and probability from class_probabilities. Filter to a sample
+   using predictions[prediction_key] in a slicer.
+
+5. Build a regression report
+----------------------------
+1) Filter runs[task_type] to regression and select one run.
+2) Use cards for runs[heldout_r2], runs[heldout_mae], and runs[heldout_rmse].
+   Keep R-squared and the training CV score as decimals. MAE and RMSE use
+   the target's original units. heldout_mape_pct is already on a 0-100 scale.
+3) Create an actual-versus-predicted scatter chart with
+   predictions[actual_value] on the X-axis and
+   predictions[predicted_value] on the Y-axis. Put prediction_key in Values
+   (or Details in versions that use that label) to show one dot per row.
+4) Make a residual scatter chart with predicted_value on the X-axis and
+   residual on the Y-axis. Use prediction_key for each dot again. Residual
+   is actual_value minus predicted_value, so positive residuals indicate
+   predictions that were too low.
+
+6. Compare multiple exported runs
+---------------------------------
+Extract each run to its own folder. Append each type of CSV to the matching
+Power Query table. For example, append runs to runs and folds to folds.
+Keep one summary row per run_id and avoid importing the same ZIP twice.
+After appending, use the same three relationships listed in Step 3.
+
+Filter runs[evaluation_id] to one value before comparing held-out metrics.
+This keeps the dataset version, target, task, and held-out row positions
+fixed. A filename alone does not identify an evaluation split.
+
+Microsoft reference pages
+-------------------------
+Text/CSV import
+https://learn.microsoft.com/en-us/power-query/connectors/text-csv
+
+Create and manage relationships
+https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-create-and-manage-relationships

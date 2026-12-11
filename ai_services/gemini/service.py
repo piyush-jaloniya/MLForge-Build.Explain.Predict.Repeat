@@ -28,7 +28,7 @@ def _format_error(exc: Exception) -> str:
     if "CONNECTERROR" in upper_message or "TIMED OUT" in upper_message:
         return "The backend could not reach the Gemini API."
 
-    return message.splitlines()[0]
+    return "Gemini could not complete this request. Check backend logs for details."
 
 # ── Client factory ─────────────────────────────────────────────────────────
 
@@ -43,30 +43,44 @@ def _get_client():
     api_key = get_settings().gemini_api_key
     if not api_key:
         raise ValueError("GEMINI_API_KEY not set")
-    return genai.Client(api_key=api_key)
+    return genai.Client(api_key=api_key, http_options={"timeout": 15000})
 
 
-def _call(prompt: str, system: str = "", max_tokens: int = 800) -> str:
+def _call(prompt: str, system: str = "", max_tokens: int = 800, *, json_output: bool = False) -> str:
     """Make a single Gemini call; returns text or raises."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).parents[2]))
     from config import get_settings
     client = _get_client()
-    model_name = get_settings().gemini_flash_model  # reads from config / env
-    full_prompt = f"{system}\n\n{prompt}".strip() if system else prompt
+    from google.genai import types
+
+    settings = get_settings()
+    budget = settings.gemini_max_context_bytes
+    system = system.encode("utf-8")[: min(500, budget // 3)].decode("utf-8", "ignore")
+    remaining = budget - len(system.encode("utf-8"))
+    encoded = prompt.encode("utf-8")
+    if len(encoded) > remaining:
+        marker = b"\n[context shortened]\n"
+        head = (remaining - len(marker)) * 2 // 3
+        tail = remaining - head - len(marker)
+        encoded = encoded[:head] + marker + encoded[-tail:]
     response = client.models.generate_content(
-        model=model_name,
-        contents=full_prompt,
+        model=settings.gemini_flash_model, contents=encoded.decode("utf-8", "ignore"),
+        config=types.GenerateContentConfig(
+            system_instruction=system, max_output_tokens=max_tokens,
+            response_mime_type="application/json" if json_output else None,
+        ),
     )
     return response.text.strip()
 
 
 def _safe_call(prompt: str, system: str = "", fallback: str = "AI analysis unavailable.",
-               max_tokens: int = 800) -> Dict[str, Any]:
+               max_tokens: int = 800, *, json_output: bool = False) -> Dict[str, Any]:
     """Like _call but returns structured success/error details."""
     try:
-        return {"ok": True, "text": _call(prompt, system=system, max_tokens=max_tokens), "error": None}
+        answer = _call(prompt, system=system, max_tokens=max_tokens, json_output=json_output)
+        return {"ok": True, "text": answer, "error": None}
     except Exception as e:
         logger.warning(f"Gemini call failed: {e}")
         return {"ok": False, "text": fallback, "error": _format_error(e)}
@@ -85,12 +99,6 @@ def _schema_context(column_info: List[Dict]) -> str:
             f"type={col.get('col_type','?')}"
         )
     return "\n".join(parts)
-
-
-def _metrics_context(metrics: Dict, task_type: str) -> str:
-    """Compact metrics summary."""
-    scalar = {k: round(v, 4) for k, v in metrics.items() if isinstance(v, (int, float))}
-    return f"Task: {task_type}\nMetrics: {json.dumps(scalar, indent=2)}"
 
 
 # ── Public AI functions ─────────────────────────────────────────────────────
@@ -166,24 +174,6 @@ def recommend_model(task_type: str, n_rows: int, n_features: int,
     )
 
 
-def interpret_metrics(metrics: Dict, task_type: str, model_name: str,
-                      feature_importance: Dict[str, float]) -> Dict[str, Any]:
-    """Plain-English interpretation of model metrics."""
-    ctx = _metrics_context(metrics, task_type)
-    top_features = list(feature_importance.items())[:5]
-    return _safe_call(
-        prompt=(
-            f"Model: {model_name}\n{ctx}\n"
-            f"Top features: {top_features}\n\n"
-            "In 3–4 sentences, interpret these results: "
-            "is the model good, what might be improved, "
-            "and what does the feature importance reveal?"
-        ),
-        system="You are a data science expert explaining ML results to a non-expert.",
-        max_tokens=400,
-    )
-
-
 def narrate_chart(chart_type: str, chart_insights: Dict[str, Any]) -> Dict[str, Any]:
     """Auto-generate a plain-English chart description."""
     return _safe_call(
@@ -197,43 +187,31 @@ def narrate_chart(chart_type: str, chart_insights: Dict[str, Any]) -> Dict[str, 
     )
 
 
-def generate_report(
-    filename: str,
-    n_rows: int,
-    n_cols: int,
-    column_info: List[Dict],
-    preprocessing_steps: List[Dict],
-    model_name: str,
-    task_type: str,
-    metrics: Dict,
-    feature_importance: Dict[str, float],
-) -> Dict[str, Any]:
-    """Generate a structured Markdown ML report."""
-    schema_summary = _schema_context(column_info[:10])
-    metrics_ctx = _metrics_context(metrics, task_type)
-    scalar_metrics = {k: round(v, 4) for k, v in metrics.items() if isinstance(v, (int, float))}
-    top_fi = list(feature_importance.items())[:5]
-    steps_summary = ", ".join(s.get("step_type", "?") for s in preprocessing_steps[:8])
+def prioritize_report_checks(task_type, available, cv_mean, holdout_score):
+    """Select predefined checks for an evidence-based experiment summary."""
+    from config import get_settings
 
-    return _safe_call(
-        prompt=(
-            f"## Dataset: {filename} ({n_rows} rows × {n_cols} cols)\n"
-            f"### Schema (first 10 cols):\n{schema_summary}\n\n"
-            f"### Preprocessing steps applied:\n{steps_summary or 'none'}\n\n"
-            f"### Model: {model_name}\n{metrics_ctx}\n"
-            f"Top features by importance: {top_fi}\n\n"
-            "Write a professional ML experiment report in Markdown with these sections:\n"
-            "1. Executive Summary (2 sentences)\n"
-            "2. Dataset Overview\n"
-            "3. Preprocessing\n"
-            "4. Model & Results\n"
-            "5. Key Insights\n"
-            "6. Recommendations\n\n"
-            "Keep the entire report under 500 words. Use ## headers."
-        ),
-        system="You are a senior data scientist writing a concise ML experiment report.",
-        max_tokens=1000,
+    if not get_settings().gemini_api_key:
+        return [], "Gemini is unconfigured."
+
+    choices = "\n".join(f"- {key}: {check}" for key, check in available.items())
+    result = _safe_call(
+        prompt=f"Task: {task_type}\nMean training cross-validation score: {cv_mean}\n"
+               f"Held-out score: {holdout_score}\nAvailable checks:\n{choices}",
+        system="Select up to three useful checks. Return a JSON array of exact check IDs, ordered by priority.",
+        max_tokens=512, json_output=True,
     )
+    if not result["ok"]:
+        return [], result["error"]
+    try:
+        proposed = json.loads(result["text"])
+    except (TypeError, ValueError):
+        proposed = None
+    if not isinstance(proposed, list):
+        return [], "Gemini returned no usable check priorities."
+    known = dict.fromkeys(item for item in proposed if isinstance(item, str) and item in available)
+    selected = list(known)[:3]
+    return selected, None if selected else "Gemini returned no usable check priorities."
 
 
 def chat(
@@ -288,7 +266,7 @@ def explain_prediction(
     return _safe_call(
         prompt=(
             f"Model: {model_name}\n"
-            f"Input: {inputs}\n"
+            f"Input: {inputs if inputs else 'omitted by user choice'}\n"
             f"Prediction: {prediction}"
             + (f" (confidence: {confidence:.1%})" if confidence else "")
             + f"\n{shap_str}\n\n"

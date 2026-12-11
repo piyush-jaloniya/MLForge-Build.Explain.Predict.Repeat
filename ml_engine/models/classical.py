@@ -108,9 +108,28 @@ AVAILABLE_MODELS = [
 ]
 
 
+# The sklearn wrapper also forwards documented native XGBoost parameters.
+_XGBOOST_NATIVE_PARAMS = {
+    "alpha", "disable_default_eval_metric", "eta", "feature_selector", "lambda",
+    "lambda_bias", "max_cached_hist_node", "min_split_loss", "normalize_type",
+    "nthread", "num_class", "one_drop", "process_type", "quantile_alpha",
+    "rate_drop", "refresh_leaf", "sample_type", "seed", "skip_drop",
+    "top_k", "tweedie_variance_power", "updater",
+}
+_XGBOOST_PARAMS = frozenset(XGBClassifier().get_params()) | _XGBOOST_NATIVE_PARAMS
+
+
+def validate_model_params(model_name, params):
+    if model_name == "xgboost":
+        unknown = params.keys() - _XGBOOST_PARAMS
+        if unknown:
+            raise ValueError(f"Unknown XGBoost parameter(s): {', '.join(sorted(unknown))}.")
+
+
 def build_model(model_name: str, task_type: str, params: Dict[str, Any] = {}):
     """Return an untrained model instance."""
     p = params or {}
+    validate_model_params(model_name, p)
     clf = task_type == "classification"
 
     mapping = {

@@ -1,3 +1,4 @@
+import { help } from '../lib/optionHelp'
 import { Component, type ReactNode } from 'react'
 
 interface Props { children: ReactNode; fallback?: ReactNode }
@@ -31,7 +32,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           </p>
           <button
             onClick={() => { this.setState({ hasError: false, error: null }); window.location.reload() }}
-            className="error-boundary-btn"
+            {...help("Reload MLForge and try opening this page again.")} className="error-boundary-btn"
           >
             Reload page
           </button>

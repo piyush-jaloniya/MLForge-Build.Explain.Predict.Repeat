@@ -2,7 +2,7 @@
 
 Build. Explain. Predict. Repeat.
 
-A full-stack no-code machine learning platform: upload data, preprocess, train models, evaluate, explain, and deploy — all via a browser.
+A browser-based machine learning workbench for preparing tabular data, training and explaining models, and scoring new inputs.
 
 ## Iris classification example
 
@@ -50,164 +50,86 @@ print(metrics["accuracy"], importance["global_importance"])
 
 ---
 
-## 🗂️ Project Structure
+## What the workbench does
 
-```
-MLForge/
-├── backend/                  FastAPI application
-│   ├── main.py               App factory, CORS, middleware
-│   ├── session_store.py      In-memory session store (TTL eviction)
-│   ├── db/database.py        SQLAlchemy ORM + SQLite
-│   ├── models/schemas.py     Pydantic request/response schemas
-│   └── routers/
-│       ├── data.py           Upload, preview, quality, sessions
-│       ├── preprocess.py     14 preprocessing steps + undo/reset
-│       ├── train.py          Model training + RL advisor
-│       ├── predict.py        Single/batch prediction + eval metrics
-│       ├── export.py         .pkl export, PowerBI CSV
-│       ├── hyperopt.py       Optuna hyperparameter search
-│       ├── xai.py            SHAP + permutation importance
-│       ├── viz.py            15 Plotly chart endpoints
-│       └── ai.py             9 Gemini AI endpoints
-│
-├── ml_engine/                ML core (framework-agnostic)
-│   ├── models/
-│   │   ├── classical.py      10 sklearn/XGBoost/LightGBM models
-│   │   ├── trainer.py        Training pipeline + CV + MLflow
-│   │   ├── registry.py       In-memory run registry (LRU eviction)
-│   │   └── hyperopt.py       Optuna TPE search spaces
-│   ├── preprocessing/        Cleaner, encoder, scaler, outlier, undo
-│   ├── evaluation/           Metrics, SHAP explainability, data quality
-│   └── visualizations/       18 Plotly chart builders
-│
-├── ai_services/
-│   ├── gemini/service.py     9 Gemini 2.5 Flash AI functions
-│   └── rl_advisor/bandit.py  Thompson Sampling model advisor
-│
-├── frontend/                 React 19 + Vite + Zustand
-│   └── src/
-│       ├── pages/            13 pages (Upload → Report)
-│       ├── components/       PlotlyChart, ErrorBoundary
-│       ├── store/            Zustand: session, model, UI stores
-│       └── api/client.ts     Typed axios wrappers (25 functions)
-│
-├── data/samples/             iris.csv, titanic.csv, housing.csv
-├── infra/docker/             Dockerfile.backend
-├── docker-compose.yml
-├── requirements.txt
-└── .env.example
-```
+- Load CSV, XLSX, JSON, or Parquet, inspect quality and charts, and configure a preprocessing recipe.
+- Train supervised classifiers or regressors, tune their parameters with Optuna, and compare runs from a common held-out split.
+- Inspect model metrics, held-out permutation importance, and class-specific SHAP charts.
+- Score raw inputs individually or in batches, download the fitted preprocessing and model as one pickle, and export a summary CSV or a full evaluation ZIP for Power BI.
+- Generate Markdown reports from saved run metrics. Gemini can prioritize the suggested checks and powers optional chat and insight summaries. Feature suggestions, chart and preprocessing narration, and individual prediction narration are also available through the API.
 
----
+### Evaluate a run in Power BI
 
-## 🚀 Quick Start
+In **Metrics**, select a completed run and choose **Power BI evaluation ZIP**. Extract the ZIP and follow `POWER_BI_GUIDE.txt`. The guide covers import settings, column types, model relationships, and steps for classification and regression visuals.
 
-### 1. Backend
+| Table | Contents |
+| --- | --- |
+| `runs.csv` | One run with its target, evaluation split ID, row counts, and held-out metrics. |
+| `cv_folds.csv` | One score per training cross-validation fold. |
+| `predictions.csv` | One row per held-out prediction with actual and predicted labels or numeric values. |
+| `class_probabilities.csv` | One row per held-out sample and class, when the classifier provides probabilities. |
+
+Compare held-out scores for runs with the same `evaluation_id`. The export uses the saved model and holdout, so compatible existing runs can be exported without retraining. The **Power BI metrics CSV** control remains available for one-row summaries.
+
+## Quick start
+
+Use Python 3.11 or 3.12 and Node.js 20.19+ within the 20.x branch, or Node.js 22.12 or newer. Run these commands from the repository root.
 
 ```bash
-# from project root (this folder)
-
-# Create virtual environment
-python3 -m venv .venv && source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment
-cp .env.example .env
-# Edit .env — set GEMINI_API_KEY if you want AI features
-
-# Start API server
-uvicorn backend.main:app --reload --port 8000
-
-# API docs at: http://localhost:8000/docs
+python -m venv .venv
 ```
 
-### 2. Frontend
+Activate the virtual environment. On PowerShell use `.\.venv\Scripts\Activate.ps1`. On bash use `source .venv/bin/activate`.
+
+```bash
+python -m pip install -r requirements.txt
+uvicorn backend.main:app --port 8000
+```
+
+In a second terminal:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
-# App at: http://localhost:5173
 ```
 
-### 3. Docker Compose (full stack)
+The UI is at `http://localhost:5173`. The FastAPI OpenAPI explorer is at `http://localhost:8000/docs`. For the development containers, run `docker compose up --build`. Compose binds the UI, API, and MLflow to the loopback interface on ports 5173, 8000, and 5000.
+
+## Experiment workflow
+
+1. Upload the data and choose an original target column and raw input columns. Configure transformations in the Preprocess screen. The working preview illustrates the recipe.
+2. Choose a random, chronological, or group-based split on the Train screen. The API excludes unlabeled rows and separates raw training and holdout rows before learning any feature transformations. Training-only row filters run in each fit, and CV and Optuna use the training partition.
+3. Compare experiments with the same target, data version, and held-out rows. Consult the leaderboard and explanations before selecting a model. The holdout is most informative when it is evaluated after model selection.
+4. Enter raw inputs for a prediction or upload a CSV with the original feature headers. A missing required column is an error. Empty values use the fitted estimator and any configured imputation.
+5. Download the model from Metrics. Version 2 artifacts include the fitted pipeline, raw input schema, and label mapping. Older estimator-only artifacts need retraining for raw-input use. Unpickle only trusted artifacts.
+
+## Configuration and shared use
+
+Copy `.env.example` to `.env` for overrides. Gemini is optional. Prediction explanations send raw input values to Gemini only when the API caller explicitly requests it. AI features can send summaries, chat text, feature names, and model output to the configured provider.
+
+The development application assigns each browser a private workspace. Keep that browser cookie to reopen its data. Configure named tokens for access from multiple browsers. Use HTTPS, `ENV=production`, a strong `SECRET_KEY`, and a JSON map of named `ACCESS_TOKENS` for a shared deployment. The browser accepts a token and uses an HTTP-only cookie afterward. API clients can use `Authorization: Bearer <token>`.
+
+The workspace stores datasets and artifacts under `EXPERIMENTS_DIR` and records metadata in `DATABASE_URL`. Preserve both together. MLflow records training runs separately and can be configured with `MLFLOW_TRACKING_URI`. Its failures are visible in run status.
+
+Run a single API process with its bounded local worker pool. Completed runs and tuning results recover after restart. Jobs that were in progress are marked interrupted, and cancellation takes effect between training folds or tuning trials. An estimator already fitting can finish that fit before releasing its worker. A distributed queue and managed serving or monitoring are outside the current deployment.
+
+## Checks
 
 ```bash
-docker-compose up --build
-# Backend: http://localhost:8000
-# Frontend: http://localhost:5173
-# MLflow:   http://localhost:5001
+python -m unittest discover -s tests -v
+cd frontend
+npm ci
+npm test
+npm run build
 ```
 
----
+`npm test` checks TypeScript types. The backend suite covers saved pipelines, tuning, held-out explanations, split boundaries, account isolation, and resource controls.
 
-## 🔌 API Overview (66 routes)
+## Code and project history
 
-| Module | Routes | Description |
-|--------|--------|-------------|
-| `/api/data` | 7 | Upload, preview, quality, sessions, samples |
-| `/api/preprocess` | 7 | Apply steps, undo, reset, feature select |
-| `/api/train` | 7 | Start, status, cancel, runs, RL advisor |
-| `/api/eval` | 3 | Metrics, compare, feature importance |
-| `/api/predict` | 2 | Single prediction, batch CSV |
-| `/api/export` | 2 | .pkl download, PowerBI CSV |
-| `/api/hyperopt` | 4 | Optuna start/status/results/jobs |
-| `/api/xai` | 4 | SHAP global, permutation, beeswarm, waterfall |
-| `/api/viz` | 15 | All Plotly chart endpoints |
-| `/api/ai` | 9 | Gemini schema, chat, report, explain, narrate |
-
----
-
-## 🖥️ Frontend Pages
-
-| Page | Route | Description |
-|------|-------|-------------|
-| Upload | `/` | Drag-drop + 3 sample datasets |
-| Data Quality | `/quality` | Completeness/uniqueness/consistency scores |
-| Visualize | `/viz` | 6 EDA chart types (Plotly) |
-| Preprocess | `/preprocess` | 14 steps, undo stack, column selector |
-| RL Advisor | `/rl-advisor` | Thompson Sampling model recommendations |
-| Train | `/train` | 10 models, live progress polling |
-| Hyperopt | `/hyperopt` | Optuna trial visualization |
-| Compare | `/compare` | Model leaderboard |
-| Metrics | `/metrics` | CV scores, confusion matrix, ROC curve |
-| Explain (XAI) | `/xai` | SHAP beeswarm/waterfall, permutation |
-| Predict | `/predict` | Form-based single prediction |
-| AI Assistant | `/ai` | Gemini chat + insight cards |
-| Report | `/report` | AI-generated markdown experiment report |
-
----
-
-## ⚙️ Environment Variables
-
-See `.env.example` for all options. Key variables:
-
-| Variable | Default | Required |
-|----------|---------|----------|
-| `GEMINI_API_KEY` | *(empty)* | No (AI features gracefully disabled) |
-| `SECRET_KEY` | `dev_secret_key...` | **Yes in production** |
-| `ENV` | `development` | Set to `production` for prod |
-| `UPLOAD_MAX_MB` | `500` | No |
-| `CORS_ORIGINS` | `http://localhost:5173,...` | No |
-
----
-
-## 🤖 Supported Models
-
-**Classification:** Logistic Regression, Random Forest, Gradient Boosting, XGBoost, LightGBM, SVM, Decision Tree, KNN, Naive Bayes
-
-**Regression:** Random Forest, Gradient Boosting, XGBoost, LightGBM, Ridge, SVM, Decision Tree, KNN
-
----
-
-## 🔐 Production Checklist
-
-- [ ] Set `SECRET_KEY` to a random 32+ char string
-- [ ] Set `ENV=production`
-- [ ] Restrict `CORS_ORIGINS` to your actual domain
-- [ ] Set `GEMINI_API_KEY` if using AI features
-- [ ] Use PostgreSQL instead of SQLite (`DATABASE_URL=postgresql://...`)
-- [ ] Put behind a reverse proxy (nginx) with TLS
-- [ ] Set `UPLOAD_MAX_MB` appropriate for your server RAM
+- `backend/` contains the API, authorization, job dispatch, and workspace metadata.
+- `ml_engine/` contains the preprocessing recipe, model factory, training and tuning, evaluation, and charts.
+- `ai_services/` contains the advisor and Gemini integrations.
+- `frontend/` contains the React and TypeScript application.
+- The bundled [PDF](MLForge-Project_Report.pdf) and [Word](MLForge-Project_Report.docx) reports describe an earlier design. See [current implementation notes](CLAUDE.md) for the active architecture and roadmap.

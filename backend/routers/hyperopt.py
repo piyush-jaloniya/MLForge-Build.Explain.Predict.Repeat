@@ -1,170 +1,172 @@
-"""
-backend/routers/hyperopt.py
-Endpoints: /start, /status/{job_id}, /results/{job_id}
-"""
+"""Search hyperparameters on the training side of a saved experiment split."""
 from __future__ import annotations
-import sys
+
+import time
 import uuid
-from datetime import datetime
-from pathlib import Path
-from typing import Any, Dict, Optional
+from threading import RLock
 
-sys.path.insert(0, str(Path(__file__).parents[2]))
+from fastapi import APIRouter, HTTPException
+from pydantic import Field
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
-from pydantic import BaseModel
-
+from backend.auth import owner_context
+from backend.db.state import list_state, read_state, write_state
+from backend.jobs import job_queue
+from backend.models.schemas import TrainRequest
 from backend.session_store import session_store
+from ml_engine.models.experiment import prepare_split, validate_selection
 from ml_engine.models.hyperopt import run_hyperopt
 
 router = APIRouter(prefix="/api/hyperopt", tags=["hyperopt"])
-
-# In-memory job store
-_jobs: Dict[str, Dict[str, Any]] = {}
-
-
-class HyperoptRequest(BaseModel):
-    session_id: str
-    model_name: str
-    task_type: Optional[str] = None
-    feature_cols: Optional[list] = None
-    target_col: Optional[str] = None
-    n_trials: int = 30
-    cv_folds: int = 5
-    timeout_seconds: float = 120.0
+_jobs = {}
+_lock = RLock()
 
 
-def _run_job(job_id: str, req: HyperoptRequest, df_snapshot, feat_cols, target_col, task_type):
-    import pandas as pd
-    _jobs[job_id]["status"] = "running"
-    _jobs[job_id]["started_at"] = datetime.utcnow().isoformat()
+class HyperoptRequest(TrainRequest):
+    n_trials: int = Field(30, ge=1, le=100)
+    timeout_seconds: float = Field(120, gt=0, le=600)
 
-    X = df_snapshot[feat_cols].fillna(0).astype(float)
-    y = df_snapshot[target_col]
 
-    def progress_cb(done, total, score):
-        _jobs[job_id]["trials_done"] = done
-        _jobs[job_id]["current_best"] = round(score, 6)
+def get_job(job_id):
+    with _lock:
+        job = _jobs.get(job_id) or read_state("tuning", job_id, owner_context.get())
+        owner = owner_context.get()
+        if job is None or (owner is not None and job["owner"] != owner):
+            raise HTTPException(404, "Tuning job not found")
+        return job.copy()
 
+
+def _save(job):
+    write_state("tuning", job["job_id"], job["owner"], job)
+
+
+def recover_tuning_jobs():
+    with _lock:
+        _jobs.clear()
+        for job in list_state("tuning"):
+            if job["status"] in {"queued", "running"}:
+                job.update(status="failed", error="The server restarted before tuning completed.")
+                _save(job)
+
+
+def _run_job(job_id, req, df, features, target, task, recipe):
+    def cancelled():
+        with _lock:
+            return _jobs[job_id]["status"] == "cancelled"
+
+    def progress(done, total, best):
+        with _lock:
+            _jobs[job_id].update(trials_done=done, current_best=best)
+            _save(_jobs[job_id])
+
+    with _lock:
+        if cancelled():
+            return
+        _jobs[job_id]["status"] = "running"
+        _save(_jobs[job_id])
     try:
-        result = run_hyperopt(
-            X=X, y=y,
-            model_name=req.model_name,
-            task_type=task_type,
-            n_trials=req.n_trials,
-            cv_folds=req.cv_folds,
-            timeout=req.timeout_seconds,
-            progress_callback=progress_cb,
+        X, _, y, _, _, folds = prepare_split(
+            df, features, target, task, req.test_size, req.random_state, req.cv_folds,
+            req.split_strategy, req.split_column,
         )
-        _jobs[job_id].update({
-            "status": "complete",
-            "result": result,
-            "completed_at": datetime.utcnow().isoformat(),
-        })
-    except Exception as e:
-        _jobs[job_id].update({"status": "failed", "error": str(e)})
+        result = run_hyperopt(
+            X, y, req.model_name, task, n_trials=req.n_trials, cv_folds=folds,
+            random_state=req.random_state, timeout=req.timeout_seconds,
+            progress_callback=progress, recipe=recipe, cancelled=cancelled,
+        )
+        with _lock:
+            if not cancelled():
+                _jobs[job_id].update(status="complete", result=result, finished_at=time.monotonic())
+                _save(_jobs[job_id])
+    except Exception as exc:
+        with _lock:
+            if not cancelled():
+                _jobs[job_id].update(status="failed", error=str(exc), finished_at=time.monotonic())
+                _save(_jobs[job_id])
 
 
 @router.post("/start")
-async def start_hyperopt(req: HyperoptRequest, background_tasks: BackgroundTasks):
-    # Prune completed/failed jobs older than 2h to prevent unbounded growth
-    import time as _time
-    cutoff = _time.time() - 7200
-    stale = [jid for jid, j in list(_jobs.items())
-             if j.get("status") in ("complete", "failed")
-             and _time.mktime(_time.strptime(j.get("completed_at", "2000-01-01T00:00:00")[:19],
-                                              "%Y-%m-%dT%H:%M:%S")) < cutoff]
-    for jid in stale:
-        _jobs.pop(jid, None)
-
+def start_hyperopt(req: HyperoptRequest):
     sess = session_store.get(req.session_id)
-    if not sess or sess.current_df is None:
+    if not sess or sess.original_df is None:
         raise HTTPException(404, "Session not found or no dataset")
-
-    feat_cols = req.feature_cols or sess.feature_cols
-    target_col = req.target_col or sess.target_col
-    task_type = req.task_type or sess.task_type
-
-    if not feat_cols:
-        raise HTTPException(400, "No feature columns selected")
-    if not target_col:
-        raise HTTPException(400, "No target column selected")
-    if not task_type:
-        raise HTTPException(400, "No task type specified")
-
-    import pandas as pd
-    # Validate numeric features
-    df = sess.current_df
-    non_numeric = [c for c in feat_cols if not pd.api.types.is_numeric_dtype(df[c])]
-    if non_numeric:
-        raise HTTPException(400, f"Non-numeric feature columns: {non_numeric}")
-
+    features = req.feature_cols or sess.feature_cols
+    target, task = req.target_col or sess.target_col, req.task_type or sess.task_type
+    try:
+        validate_selection(sess.original_df, features, target, task, req.model_name)
+        if req.model_name == "naive_bayes":
+            raise ValueError("This estimator has no configured search space.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    recipe = sess.undo_manager.steps_as_dicts()
     job_id = str(uuid.uuid4())
-    _jobs[job_id] = {
-        "job_id": job_id,
-        "model_name": req.model_name,
-        "task_type": task_type,
-        "status": "queued",
-        "n_trials": req.n_trials,
-        "trials_done": 0,
-        "current_best": None,
-        "result": None,
-        "created_at": datetime.utcnow().isoformat(),
-    }
+    with _lock:
+        cutoff = time.monotonic() - 7200
+        for key in [key for key, job in _jobs.items() if job.get("finished_at", float("inf")) < cutoff]:
+            del _jobs[key]
+        _jobs[job_id] = {
+            "job_id": job_id, "session_id": req.session_id, "dataset_id": sess.dataset_id, "recipe": recipe,
+            "owner": sess.owner, "created_at": time.time(),
+            "model_name": req.model_name, "task_type": task, "status": "queued",
+            "n_trials": req.n_trials, "trials_done": 0, "current_best": None,
+            "train_config": {
+                "session_id": req.session_id, "model_name": req.model_name, "feature_cols": features,
+                "target_col": target, "task_type": task, "cv_folds": req.cv_folds,
+                "test_size": req.test_size, "random_state": req.random_state,
+                "split_strategy": req.split_strategy, "split_column": req.split_column,
+            },
+        }
+        _save(_jobs[job_id])
+    try:
+        job_queue.submit(_run_job, job_id, req, sess.original_df, features, target, task, recipe)
+    except HTTPException as exc:
+        with _lock:
+            _jobs[job_id].update(status="failed", error=exc.detail, finished_at=time.monotonic())
+            _save(_jobs[job_id])
+        raise
+    return {"job_id": job_id, "status": "queued"}
 
-    df_snapshot = df.copy()
-    background_tasks.add_task(_run_job, job_id, req, df_snapshot, feat_cols, target_col, task_type)
 
+def _status(job):
     return {
-        "job_id": job_id,
-        "status": "queued",
-        "message": f"Hyperopt started: {req.n_trials} trials for '{req.model_name}'",
+        **{key: job.get(key) for key in ("job_id", "model_name", "status", "trials_done", "n_trials", "current_best", "error")},
+        "progress_pct": round(job["trials_done"] / job["n_trials"] * 100, 1),
     }
 
 
 @router.get("/status/{job_id}")
-async def get_status(job_id: str):
-    job = _jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, f"Job '{job_id}' not found")
-    return {
-        "job_id": job_id,
-        "model_name": job["model_name"],
-        "status": job["status"],
-        "trials_done": job["trials_done"],
-        "n_trials": job["n_trials"],
-        "progress_pct": round(job["trials_done"] / max(job["n_trials"], 1) * 100, 1),
-        "current_best": job["current_best"],
-        "error": job.get("error"),
-    }
+def get_status(job_id: str):
+    return _status(get_job(job_id))
+
+
+@router.post("/cancel/{job_id}")
+def cancel(job_id: str):
+    get_job(job_id)
+    with _lock:
+        job = _jobs.get(job_id) or get_job(job_id)
+        if job["status"] not in {"queued", "running"}:
+            raise HTTPException(409, "This tuning job has already finished.")
+        job.update(status="cancelled", finished_at=time.monotonic())
+        _save(job)
+        return _status(job)
 
 
 @router.get("/results/{job_id}")
-async def get_results(job_id: str):
-    job = _jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, f"Job '{job_id}' not found")
+def get_results(job_id: str):
+    job = get_job(job_id)
     if job["status"] != "complete":
-        raise HTTPException(400, f"Job not complete (status: {job['status']})")
+        raise HTTPException(409, f"Job not complete: {job['status']}")
     return {
-        "job_id": job_id,
-        "model_name": job["model_name"],
-        "task_type": job["task_type"],
+        "job_id": job_id, "model_name": job["model_name"], "task_type": job["task_type"],
         **job["result"],
     }
 
 
 @router.get("/jobs")
-async def list_jobs(session_id: Optional[str] = None):
-    jobs = [
-        {
-            "job_id": j["job_id"],
-            "model_name": j["model_name"],
-            "status": j["status"],
-            "trials_done": j["trials_done"],
-            "n_trials": j["n_trials"],
-            "current_best": j["current_best"],
-        }
-        for j in _jobs.values()
-    ]
+def list_jobs(session_id: str | None = None):
+    with _lock:
+        jobs = [
+            _status(job) for job in sorted(list_state("tuning", owner_context.get()),
+                                           key=lambda value: value.get("created_at", 0), reverse=True)
+            if session_id is None or session_id == job["session_id"]
+        ]
     return {"jobs": jobs, "total": len(jobs)}

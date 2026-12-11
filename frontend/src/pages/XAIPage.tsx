@@ -3,7 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useModelStore, useSessionStore, useUIStore } from '../store'
 import PlotlyChart from '../components/PlotlyChart'
 import DropdownSelect from '../components/DropdownSelect'
-import api from '../api/client'
+import api, { getMetrics } from '../api/client'
+import { chooseRunHelp, help, runOption, trainingHelp, uploadHelp } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 import {
   Network, Share2, Orbit, Lightbulb,
@@ -20,55 +21,50 @@ export default function XAIPage() {
   const notify = useUIStore((s) => s.notify)
 
   const completedRuns = runs.filter(r => r.status === 'complete')
-  const [runId, setRunId] = useState(activeRunId || completedRuns[0]?.run_id || '')
+  const runId = completedRuns.find(run => run.run_id === activeRunId)?.run_id ?? completedRuns[0]?.run_id ?? ''
   const [tab, setTab] = useState<XAITab>('shap-beeswarm')
   const [charts, setCharts] = useState<Record<string, any>>({})
   const [data, setData] = useState<Record<string, any>>({})
   const [loading, setLoading] = useState<Record<string, boolean>>({})
 
-  if (!session) {
-    return (
-      <div className="min-h-full flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 bg-brand-500/10 text-brand-500 rounded-full flex items-center justify-center mb-4">
-          <Network size={32} />
-        </div>
-        <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
-        <p className="text-slate-500 mb-6 mt-1 text-sm">Upload a dataset and train models to access explainability features.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
-          Upload Dataset
-        </a>
-      </div>
-    )
-  }
+  const sid = session?.session_id
+  const [classIndex, setClassIndex] = useState('')
+  const [rowIndex, setRowIndex] = useState(0)
+  const [rowDraft, setRowDraft] = useState('0')
+  const [holdoutSizes, setHoldoutSizes] = useState<Record<string, number>>({})
+  const [rowError, setRowError] = useState('')
+  const holdoutSize = holdoutSizes[runId]
+  const metrics = useModelStore(s => s.metrics[runId])
+  const setMetrics = useModelStore(s => s.setMetrics)
+  useEffect(() => {
+    if (!runId || metrics) return
+    let mounted = true
+    getMetrics(runId).then(response => {
+      if (mounted) setMetrics(runId, response.data)
+    }).catch(() => {
+      if (mounted) notify('error', 'Could not load model details')
+    })
+    return () => { mounted = false }
+  }, [runId, metrics, setMetrics, notify])
 
-  if (completedRuns.length === 0) {
-    return (
-      <div className="min-h-full flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 bg-brand-500/10 text-brand-500 rounded-full flex items-center justify-center mb-4">
-          <ShieldQuestion size={32} />
-        </div>
-        <h2 className="text-xl font-bold text-foreground">No trained models available</h2>
-        <p className="text-slate-500 mb-6 mt-1 text-sm">Train at least one model to run explainability algorithms on it.</p>
-        <a href="/train" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
-          Go To Training
-        </a>
-      </div>
-    )
-  }
-
-  const sid = session.session_id
+  const chartKey = (kind: XAITab, id: string) => (
+    [kind, id, kind.startsWith('shap-') ? classIndex : '', kind === 'shap-waterfall' ? rowIndex : ''].join(':')
+  )
+  const classParams = classIndex === '' ? {} : { class_index: Number(classIndex) }
 
   const loadChart = async (type: XAITab, rid: string) => {
-    const key = `${type}-${rid}`
+    if (!sid) return
+    const key = chartKey(type, rid)
     if (charts[key] || loading[key]) return
     setLoading(l => ({ ...l, [key]: true }))
     try {
       let res: any
       if (type === 'shap-beeswarm') {
-        res = await api.get(`/api/xai/charts/${rid}/shap-beeswarm`, { params: { session_id: sid } })
+        res = await api.get(`/api/xai/charts/${rid}/shap-beeswarm`, { params: { session_id: sid, ...classParams } })
         setCharts(c => ({ ...c, [key]: res.data.chart }))
       } else if (type === 'shap-waterfall') {
-        res = await api.get(`/api/xai/charts/${rid}/shap-waterfall`, { params: { session_id: sid } })
+        res = await api.get(`/api/xai/charts/${rid}/shap-waterfall`, { params: { session_id: sid, ...classParams, row_index: rowIndex } })
+        setHoldoutSizes(sizes => ({ ...sizes, [rid]: res.data.holdout_size }))
         setCharts(c => ({ ...c, [key]: res.data.chart }))
       } else if (type === 'permutation') {
         res = await api.get(`/api/xai/permutation/${rid}`, { params: { session_id: sid, n_repeats: 10 } })
@@ -84,18 +80,48 @@ export default function XAIPage() {
     }
   }
 
-  useEffect(() => { if (runId && tab) loadChart(tab, runId) }, [runId, tab])
+  useEffect(() => { if (runId && tab) loadChart(tab, runId) }, [runId, tab, sid, classIndex, rowIndex])
 
-  const key = `${tab}-${runId}`
+  if (!session) {
+    return (
+      <div className="min-h-full flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 bg-brand-500/10 text-brand-500 rounded-full flex items-center justify-center mb-4">
+          <Network size={32} />
+        </div>
+        <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
+        <p className="text-slate-500 mb-6 mt-1 text-sm">Upload a dataset and train models to access explainability features.</p>
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+          Upload Dataset
+        </a>
+      </div>
+    )
+  }
+
+  if (completedRuns.length === 0) {
+    return (
+      <div className="min-h-full flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-16 h-16 bg-brand-500/10 text-brand-500 rounded-full flex items-center justify-center mb-4">
+          <ShieldQuestion size={32} />
+        </div>
+        <h2 className="text-xl font-bold text-foreground">No trained models available</h2>
+        <p className="text-slate-500 mb-6 mt-1 text-sm">Train at least one model to run explainability algorithms on it.</p>
+        <a {...help(trainingHelp)} href="/train" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+          Go To Training
+        </a>
+      </div>
+    )
+  }
+
+  const key = chartKey(tab, runId)
   const chart = charts[key]
   const rawData = data[key]
   const isLoading = loading[key]
 
-  const tabs: { id: XAITab; label: string; icon: any; tip: string }[] = [
-    { id: 'shap-beeswarm', label: 'SHAP Beeswarm', icon: ScatterChart, tip: 'Each point is one sample. Color = feature value (red=high, blue=low). X-axis = impact on model output. Excellent for macro-level feature impact.' },
-    { id: 'shap-waterfall', label: 'SHAP Waterfall', icon: Share2, tip: 'Shows how each feature pushes the prediction for a single sample up or down from the base rate. Excellent for micro-level debugging.' },
-    { id: 'permutation', label: 'Permutation', icon: Orbit, tip: 'Displays how much the score drops when a feature is randomly shuffled. Higher indicates the model relies heavily on it.' },
-    { id: 'feature-importance', label: 'Model Native FI', icon: BarChart2, tip: 'Displays model-native feature importance derived during training (e.g. tree impurity or coefficient magnitude).' },
+  const tabs: { id: XAITab; label: string; icon: any; tip: string; description: string }[] = [
+    { id: 'shap-beeswarm', description: "See how each feature pushes model output higher or lower across multiple rows.", label: 'SHAP Beeswarm', icon: ScatterChart, tip: 'Each point is one sample. Color = feature value (red=high, blue=low). X-axis = impact on model output. Excellent for macro-level feature impact.' },
+    { id: 'shap-waterfall', description: "See how each feature moves one prediction away from its baseline.", label: 'SHAP Waterfall', icon: Share2, tip: 'Shows how each feature pushes the prediction for a single sample up or down from the base rate. Excellent for micro-level debugging.' },
+    { id: 'permutation', description: "Measure how much the model score changes when one feature is shuffled.", label: 'Permutation', icon: Orbit, tip: 'Displays how much the score drops when a feature is randomly shuffled. Higher indicates the model relies heavily on it.' },
+    { id: 'feature-importance', description: "See how the fitted model ranks features using its built-in measure.", label: 'Model Native FI', icon: BarChart2, tip: 'Displays model-native feature importance derived during training (e.g. tree impurity or coefficient magnitude).' },
   ]
 
   const activeTabDetails = tabs.find(t => t.id === tab)
@@ -121,12 +147,14 @@ export default function XAIPage() {
           <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest pl-1">Target Model</label>
           <DropdownSelect
             value={runId}
-            onChange={(next) => { setRunId(next); setActiveRun(next) }}
+            onChange={next => { setActiveRun(next); setClassIndex(''); setRowIndex(0); setRowDraft('0'); setRowError('') }}
             ariaLabel="Target model"
+            description="Choose a completed run to explain."
+            disabledDescription={chooseRunHelp}
             icon={<CheckCircle2 size={16} />}
             placeholder="No models trained"
             disabled={completedRuns.length === 0}
-            options={completedRuns.map(r => ({ value: r.run_id, label: r.model_name.replace(/_/g, ' ') }))}
+            options={completedRuns.map(run => runOption(run))}
             buttonClassName="w-full"
           />
         </div>
@@ -143,7 +171,7 @@ export default function XAIPage() {
               const isActive = tab === t.id
               return (
                 <button
-                  key={t.id} onClick={() => setTab(t.id)}
+                  {...help(t.description)} key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
                   className={cn(
                     "flex items-center gap-3 px-4 py-3.5 rounded-2xl font-bold text-sm transition-all text-left group",
                     isActive
@@ -157,6 +185,43 @@ export default function XAIPage() {
               )
             })}
           </div>
+
+          {tab.startsWith('shap-') && metrics?.classes?.length ? (
+            <div className="grid gap-1 text-sm">
+              <label htmlFor="xai-class">Class to explain</label>
+              <DropdownSelect id="xai-class" value={classIndex} onChange={setClassIndex}
+                ariaLabel="Class to explain" description="Choose which class output SHAP should explain."
+                options={[
+                  { value: '', label: 'Model-selected class', description: tab === 'shap-waterfall' ? 'Explain the class predicted for this row.' : 'Use the default class selected by the explanation engine.' },
+                  ...metrics.classes.map((label, index) => ({ value: String(index), label: String(label), description: `Explain the model output for ${label}.` })),
+                ]} />
+            </div>
+          ) : null}
+          {tab === 'shap-waterfall' && (
+            <form noValidate className="grid gap-2 text-sm" onSubmit={event => {
+              event.preventDefault()
+              const value = Number(rowDraft)
+              if (!rowDraft.trim() || !Number.isInteger(value) || value < 0 || (holdoutSize && value >= holdoutSize)) {
+                setRowError(holdoutSize ? `Enter a whole number from 0 to ${holdoutSize - 1}.` : 'Enter a whole number of 0 or greater.')
+                return
+              }
+              setRowError('')
+              setRowIndex(value)
+            }}>
+              <label htmlFor="xai-holdout-row">Held-out row</label>
+              <p id="xai-holdout-range" className="text-xs text-muted">
+                {holdoutSize ? `Rows 0–${holdoutSize - 1} are available. Showing row ${rowIndex}.` : 'Row 0 is the first held-out row. The available range appears after it loads.'}
+              </p>
+              <input id="xai-holdout-row" aria-describedby="xai-holdout-range" aria-invalid={!!rowError}
+                {...help("Enter the held-out row number, then choose Explain Row.")} type="number" min={0}
+                max={holdoutSize ? holdoutSize - 1 : undefined} step={1} value={rowDraft}
+                className="rounded border border-border bg-surface p-2"
+                onChange={event => { setRowDraft(event.target.value); setRowError('') }} />
+              {rowError && <p role="alert" className="text-rose-700 dark:text-rose-300">{rowError}</p>}
+              <button type="submit" className="rounded-lg border border-border bg-surface px-3 py-2 font-semibold hover:bg-surface-hover"
+                {...help('Show the SHAP waterfall for this held-out row.')}>Explain Row</button>
+            </form>
+          )}
 
           {/* Active Tab Helper */}
           <motion.div
@@ -186,7 +251,7 @@ export default function XAIPage() {
             <AnimatePresence mode="wait">
               {isLoading ? (
                 <motion.div
-                  key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  key="loading" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                   className="absolute inset-0 flex flex-col items-center justify-center bg-surface/50 backdrop-blur-sm z-10 gap-4"
                 >
                   <RefreshCw size={40} className="animate-spin text-brand-500" />

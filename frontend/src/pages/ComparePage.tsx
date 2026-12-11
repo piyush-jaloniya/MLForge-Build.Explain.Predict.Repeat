@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useModelStore, useSessionStore, useUIStore } from '../store'
+import { useModelStore, useSessionStore, useUIStore, type RunInfo } from '../store'
 import { compareModels, getMetrics } from '../api/client'
+import DropdownSelect from '../components/DropdownSelect'
+import { explain, help, metricHelp, runLabel, trainingHelp } from '../lib/optionHelp'
+import { formatMetric, primaryMetricKey } from '../lib/metricFormat'
 import { cn } from '../lib/utils'
 import { Trophy, RefreshCw, Layers, Award, PlayCircle, BarChart2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -17,7 +20,14 @@ export default function ComparePage() {
   const [comparison, setComparison] = useState<any>(null)
   const [loading, setLoading] = useState(false)
 
-  const completedRuns = runs.filter((r) => r.status === 'complete')
+  const [selectedCohort, setSelectedCohort] = useState('')
+  const groups = new Map<string, RunInfo[]>()
+  for (const run of runs.filter(row => row.status === 'complete')) {
+    const key = run.evaluation_id || run.run_id
+    groups.set(key, [...(groups.get(key) ?? []), run])
+  }
+  const currentCohort = groups.has(selectedCohort) ? selectedCohort : groups.keys().next().value ?? ''
+  const completedRuns = groups.get(currentCohort) ?? []
 
   const compare = async () => {
     if (!session || completedRuns.length < 1) { notify('error', 'Need at least one completed run'); return }
@@ -40,7 +50,7 @@ export default function ComparePage() {
   }
 
   const taskType = completedRuns[0]?.task_type || 'classification'
-  const primaryMetric = taskType === 'classification' ? 'accuracy' : 'r2'
+  const primaryMetric = primaryMetricKey(taskType)
   const extraMetrics = taskType === 'classification'
     ? ['f1_weighted', 'precision_weighted', 'recall_weighted', 'auc_roc']
     : ['mae', 'rmse', 'mse']
@@ -62,8 +72,22 @@ export default function ComparePage() {
            </div>
         </div>
         
-        <button 
-          onClick={compare} disabled={loading || completedRuns.length === 0}
+        {groups.size > 1 && (
+          <div className="grid gap-1 text-sm">
+            <label htmlFor="evaluation-group">Evaluation group</label>
+            <DropdownSelect id="evaluation-group" value={currentCohort} ariaLabel="Evaluation group"
+              description="Choose runs evaluated with the same data and split setup."
+              disabled={loading} disabledDescription="The comparison is running."
+              onChange={value => { setComparison(null); setSelectedCohort(value) }}
+              options={[...groups].map(([id, items]) => ({
+                value: id,
+                label: `${items[0].target_col ?? items[0].task_type} · ${items.length} runs · ${id.slice(0, 8)}`,
+                description: `Compare ${items.length} completed runs in evaluation group ${id.slice(0, 8)}.`,
+              }))} />
+          </div>
+        )}
+        <button
+          {...help(loading ? "The comparison is running." : !completedRuns.length ? "Complete a training run to enable comparison." : "Compare saved evaluation scores for the selected group.")} onClick={compare} aria-disabled={loading || completedRuns.length === 0}
           className={cn(
              "px-6 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-sm",
              (loading || completedRuns.length === 0)
@@ -72,7 +96,7 @@ export default function ComparePage() {
           )}
         >
           <RefreshCw size={18} className={cn(loading && "animate-spin")} />
-          {loading ? 'Evaluating...' : 'Compare All Models'}
+          {loading ? 'Evaluating...' : 'Compare This Group'}
         </button>
       </div>
 
@@ -88,7 +112,7 @@ export default function ComparePage() {
             <h2 className="text-xl font-bold text-foreground mb-2">No models to compare</h2>
             <p className="text-slate-500 mb-8 max-w-sm">You need to train at least one model before you can view the leaderboard.</p>
             <button 
-               onClick={() => navigate('/train')}
+               {...help(trainingHelp)} onClick={() => navigate('/train')}
                className="px-6 py-2 bg-brand-500/10 text-brand-600 dark:text-brand-400 hover:bg-brand-500/20 rounded-xl font-bold transition-colors"
             >
                Go to Training
@@ -105,9 +129,9 @@ export default function ComparePage() {
                   <tr>
                     <th className="px-6 py-5 font-bold text-slate-500 uppercase tracking-wider text-[10px] w-16">Rank</th>
                     <th className="px-6 py-5 font-bold text-slate-500 uppercase tracking-wider text-[10px]">Model Architecture</th>
-                    <th className="px-6 py-5 font-bold text-brand-500 uppercase tracking-wider text-[10px] bg-brand-500/5">{primaryMetric}</th>
+                    <th {...explain(metricHelp[primaryMetric])} className="px-6 py-5 font-bold text-brand-500 uppercase tracking-wider text-[10px] bg-brand-500/5">{primaryMetric}</th>
                     {extraMetrics.map((m) => (
-                       <th key={m} className="px-6 py-5 font-bold text-slate-500 uppercase tracking-wider text-[10px]">
+                       <th {...explain(metricHelp[m])} key={m} className="px-6 py-5 font-bold text-slate-500 uppercase tracking-wider text-[10px]">
                          {m.replace(/_/g, ' ')}
                        </th>
                     ))}
@@ -119,9 +143,9 @@ export default function ComparePage() {
                   {/* Stable Sort by primary metric */}
                   {[...completedRuns]
                     .sort((a, b) => {
-                       const aVal = a.primary_metric ?? 0
-                       const bVal = b.primary_metric ?? 0
-                       return bVal - aVal
+                       if (a.primary_metric == null) return b.primary_metric == null ? 0 : 1
+                       if (b.primary_metric == null) return -1
+                       return b.primary_metric - a.primary_metric
                     })
                     .map((run, i) => {
                       const m = metricsMap[run.run_id]?.metrics || {}
@@ -153,7 +177,7 @@ export default function ComparePage() {
                              <div className="flex items-center gap-3">
                                <div className={cn("w-2 h-2 rounded-full", isBest ? "bg-amber-500" : "bg-brand-500")} />
                                <span className={cn("font-bold", isBest ? "text-amber-600 dark:text-amber-400" : "text-foreground")}>
-                                 {run.model_name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
+                                 {runLabel(run)}
                                </span>
                              </div>
                           </td>
@@ -161,18 +185,14 @@ export default function ComparePage() {
                             {run.primary_metric != null ? (
                                <div className="flex items-center gap-2">
                                  <Award size={16} className={isBest ? "text-amber-500" : "text-brand-500"} />
-                                 {(run.primary_metric * 100).toFixed(2)}%
+                                 {formatMetric(primaryMetric, run.primary_metric)}
                                </div>
                             ) : '—'}
                           </td>
                           
                           {extraMetrics.map((metric) => {
                              const val = m[metric]
-                             let display = '—'
-                             if (val != null && typeof val === 'number') {
-                               if (val >= 0 && val <= 1) display = (val * 100).toFixed(1) + '%'
-                               else display = val.toFixed(4)
-                             }
+                             const display = formatMetric(metric, typeof val === 'number' ? val : null)
                              return (
                                <td key={metric} className="px-6 py-4 font-medium text-slate-500 text-sm">
                                  {display}
@@ -189,7 +209,7 @@ export default function ComparePage() {
                           
                           <td className="px-6 py-4 text-right">
                             <button 
-                              onClick={() => { setActiveRun(run.run_id); navigate('/metrics') }}
+                              {...help(`Open the detailed metrics for run ${run.run_id.slice(0, 8)}.`)} onClick={() => { setActiveRun(run.run_id); navigate('/metrics') }}
                                className="inline-flex items-center gap-2 px-4 py-2 bg-brand-500/10 hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 rounded-lg text-xs font-bold uppercase tracking-wider transition-all border border-brand-500/10 hover:border-brand-500/30 active:scale-95"
                             >
                               <BarChart2 size={14} /> Metrics

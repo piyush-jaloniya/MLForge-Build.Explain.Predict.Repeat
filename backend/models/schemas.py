@@ -1,222 +1,77 @@
-"""
-backend/models/schemas.py — All Pydantic request/response schemas.
-"""
-from __future__ import annotations
-from datetime import datetime
+"""Pydantic request contracts shared by the API routers."""
 from typing import Any, Dict, List, Optional
+
 from pydantic import BaseModel, Field
 
 
-# ── Session ───────────────────────────────────────────────────────────────────
-
-class SessionResponse(BaseModel):
+class TrainRequest(BaseModel):
     session_id: str
-    created_at: datetime
+    model_name: str
+    model_type: str = "classical"
+    hyperparams: Dict[str, Any] = Field(default_factory=dict)
+    cv_folds: int = Field(5, ge=2, le=10)
+    test_size: float = Field(0.2, gt=0, lt=0.5)
+    random_state: int = Field(42, ge=0, le=4294967295)
+    split_strategy: str = "random"
+    split_column: Optional[str] = None
+    tuning_job_id: Optional[str] = None
+    # feature_cols / target_col / task_type pulled from session if not provided
+    feature_cols: Optional[List[str]] = None
+    target_col: Optional[str] = None
+    task_type: Optional[str] = None
 
-
-# ── Dataset ───────────────────────────────────────────────────────────────────
-
-class ColumnInfo(BaseModel):
-    name: str
-    dtype: str
-    non_null_count: int
-    null_count: int
-    null_pct: float
-    unique_count: int
-    sample_values: List[Any]
-    is_numeric: bool
-    annotation: str = ""
-
-
-class DatasetPreview(BaseModel):
-    dataset_id: str
-    filename: str
-    n_rows: int
-    n_cols: int
-    size_bytes: int
-    columns: List[ColumnInfo]
-    head: List[Dict[str, Any]]          # first 10 rows
-    dtypes_summary: Dict[str, int]      # {"numeric": 5, "categorical": 3, ...}
-
-
-# ── Preprocessing ─────────────────────────────────────────────────────────────
 
 class PreprocessRequest(BaseModel):
     session_id: str
-    dataset_id: str
-    step_type: str = Field(..., description=(
-        "One of: drop_nulls | fill_mean | fill_median | fill_mode | "
-        "fill_knn | encode_label | encode_onehot | scale_standard | "
-        "scale_minmax | scale_robust | remove_outliers_iqr | "
-        "remove_outliers_zscore | smote | drop_column | rename_column"
-    ))
+    step_type: str
     params: Dict[str, Any] = Field(default_factory=dict)
 
 
-class PreprocessResponse(BaseModel):
-    success: bool
-    step_index: int
-    step_type: str
-    affected_columns: List[str]
-    rows_before: int
-    rows_after: int
-    message: str
-    preview_head: List[Dict[str, Any]]
-
-
-class UndoResponse(BaseModel):
-    success: bool
-    steps_remaining: int
-    message: str
-    preview_head: List[Dict[str, Any]]
-
-
-class FeatureSuggestion(BaseModel):
-    suggestion_type: str
-    column: str
-    rationale: str
-    preview: str
-
-
-# ── Feature Selection ─────────────────────────────────────────────────────────
-
-class FeatureSelectionRequest(BaseModel):
+class AnnotateRequest(BaseModel):
     session_id: str
-    dataset_id: str
-    feature_cols: List[str]
-    target_col: str
-    task_type: str = Field(..., description="classification or regression")
+    annotations: Dict[str, str]   # {col_name: annotation_text}
 
-
-# ── Training ─────────────────────────────────────────────────────────────────
-
-class TrainRequest(BaseModel):
-    session_id: str
-    dataset_id: str
-    feature_cols: List[str]
-    target_col: str
-    task_type: str                           # classification | regression
-    model_name: str
-    model_type: str = "classical"            # classical | dl | automl
-    hyperparams: Dict[str, Any] = Field(default_factory=dict)
-    cv_folds: int = 5
-    test_size: float = 0.2
-    random_state: int = 42
-
-
-class TrainStartResponse(BaseModel):
-    run_id: str
-    message: str
-
-
-class TrainStatusResponse(BaseModel):
-    run_id: str
-    status: str
-    progress: float
-    eta_seconds: Optional[float]
-    model_name: str
-    started_at: datetime
-    completed_at: Optional[datetime]
-    metrics: Optional[Dict[str, Any]]
-    error_message: Optional[str]
-
-
-# ── Metrics ───────────────────────────────────────────────────────────────────
-
-class MetricsResponse(BaseModel):
-    run_id: str
-    model_name: str
-    task_type: str
-    metrics: Dict[str, Any]
-    cv_scores: Optional[Dict[str, List[float]]]
-    feature_importance: Optional[Dict[str, float]]
-    confusion_matrix: Optional[List[List[int]]]
-    roc_data: Optional[Dict[str, Any]]
-    pr_data: Optional[Dict[str, Any]]
-
-
-# ── Prediction ────────────────────────────────────────────────────────────────
 
 class PredictRequest(BaseModel):
     session_id: str
     run_id: str
-    inputs: Dict[str, Any]               # {feature_name: value}
+    inputs: dict[str, str | float | int | bool | None]
 
-
-class PredictResponse(BaseModel):
-    run_id: str
-    model_name: str
-    inputs: Dict[str, Any]
-    prediction: Any
-    raw_prediction: Optional[Any] = None
-    prediction_label: Optional[str]      # for classification
-    probabilities: Optional[Dict[str, float]]
-    confidence: Optional[float]
-
-
-class BatchPredictRequest(BaseModel):
-    session_id: str
-    run_id: str
-
-
-# ── Model Comparison ──────────────────────────────────────────────────────────
 
 class CompareRequest(BaseModel):
     session_id: str
-    run_ids: List[str]
+    run_ids: list[str]
 
 
-class ModelCompareRow(BaseModel):
-    run_id: str
-    model_name: str
-    metrics: Dict[str, Any]
-    training_time_s: Optional[float]
-
-
-class CompareResponse(BaseModel):
-    rows: List[ModelCompareRow]
-    best_run_id: str
-    primary_metric: str
-
-
-# ── Export ────────────────────────────────────────────────────────────────────
-
-class ExportResponse(BaseModel):
-    run_id: str
-    artifact_path: str
-    file_size_bytes: int
-
-
-# ── AI ────────────────────────────────────────────────────────────────────────
-
-class AIChatRequest(BaseModel):
+class PreprocessNarrateRequest(BaseModel):
     session_id: str
-    message: str
+    step_type: str
+    params: Dict[str, Any] = Field(default_factory=dict)
+    rows_before: int = 0
+    rows_after: int = 0
+    affected_columns: List[str] = Field(default_factory=list)
+
+
+class ChartNarrateRequest(BaseModel):
+    chart_type: str
+    chart_insights: Dict[str, Any]
+
+
+class ChatRequest(BaseModel):
+    session_id: Optional[str] = None
     run_id: Optional[str] = None
+    message: str = Field(min_length=1, max_length=8000)
+    history: List[Dict[str, str]] = Field(default_factory=list, max_length=30)
 
 
-class AIExplainRequest(BaseModel):
+class ExplainPredRequest(BaseModel):
     session_id: str
     run_id: str
+    inputs: Dict[str, str | float | int | bool | None]
+    include_inputs: bool = False
+    prediction: Any = None
+    confidence: Optional[float] = None
 
 
-class AIReportRequest(BaseModel):
-    session_id: str
+class CompareRunsRequest(BaseModel):
     run_ids: List[str]
-    format: str = "pdf"                  # pdf | docx
-
-
-# ── Available Models ──────────────────────────────────────────────────────────
-
-class AvailableModel(BaseModel):
-    name: str
-    display_name: str
-    model_type: str
-    task_types: List[str]
-    description: str
-    default_params: Dict[str, Any]
-    phase: int
-
-
-class AvailableModelsResponse(BaseModel):
-    models: List[AvailableModel]

@@ -1,4 +1,57 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-surface: var(--surface);
+    --color-surface-hover: var(--surface-hover);
+    --color-border: var(--border);
+    --color-muted: var(--text-secondary);
+}
+
+/* Shared hover, focus and touch help. Popovers escape clipped cards and drawers. */
+.option-help-bubble {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    max-width: min(17rem, calc(100vw - 16px));
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.625rem;
+    background: var(--surface);
+    color: var(--text-primary);
+    box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.option-help-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0.25rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-color);
+    border-radius: 0.75rem;
+    color: var(--text-primary);
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.option-help-toggle[aria-pressed="true"] {
+    color: var(--color-brand-600);
+    border-color: var(--color-brand-500);
+    background: var(--bg-active);
+}
+
+.option-help-bubble[data-help-mode="on"] { pointer-events: none; }
+[data-help][aria-disabled="true"] { cursor: not-allowed; }
+:where([data-help]):focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+.modebar-btn[data-help]::before, .modebar-btn[data-help]::after { display: none !important; }
+
 
 @theme {
     --color-brand-50: #eef2ff;
@@ -340,19 +393,19 @@
 }
 
 .hyperopt-subtitle {
-    color: #6b7280;
+    color: var(--text-secondary);
     margin-bottom: 1.5rem;
 }
 
 .hyperopt-grid {
     display: grid;
-    grid-template-columns: 280px 1fr;
+    grid-template-columns: minmax(230px, 280px) minmax(0, 1fr);
     gap: 1.5rem;
 }
 
 .hyperopt-sidebar {
-    background: #f9fafb;
-    border: 1px solid #e5e7eb;
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1.25rem;
 }
@@ -371,7 +424,7 @@
     font-size: 0.8rem;
     font-weight: 600;
     margin-bottom: 0.35rem;
-    color: #374151;
+    color: var(--text-primary);
 }
 
 .hyperopt-range {
@@ -382,7 +435,7 @@
     display: flex;
     justify-content: space-between;
     font-size: 0.7rem;
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 .hyperopt-start-btn {
@@ -397,7 +450,7 @@
     transition: opacity 0.2s ease;
 }
 
-.hyperopt-start-btn:disabled {
+.hyperopt-start-btn[aria-disabled="true"] {
     opacity: 0.5;
     cursor: not-allowed;
 }
@@ -410,22 +463,22 @@
     font-weight: 700;
     margin-bottom: 0.5rem;
     font-size: 0.8rem;
-    color: #6b7280;
+    color: var(--text-secondary);
     text-transform: uppercase;
 }
 
 .hyperopt-job {
     padding: 0.5rem;
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--border);
     border-radius: 6px;
     margin-bottom: 0.4rem;
     cursor: pointer;
-    background: white;
+    background: var(--surface);
 }
 
 .hyperopt-job--active {
-    border-color: #4f46e5;
-    background: #eff6ff;
+    border-color: var(--text-active);
+    background: var(--bg-active);
 }
 
 .hyperopt-job-title {
@@ -437,12 +490,12 @@
     display: flex;
     justify-content: space-between;
     font-size: 0.7rem;
-    color: #6b7280;
+    color: var(--text-secondary);
 }
 
 .hyperopt-progress {
     height: 4px;
-    background: #e5e7eb;
+    background: var(--border);
     border-radius: 2px;
     margin-top: 0.3rem;
     overflow: hidden;
@@ -456,8 +509,8 @@
 }
 
 .hyperopt-main-card {
-    background: white;
-    border: 1px solid #e5e7eb;
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1.25rem;
     margin-bottom: 1.25rem;
@@ -476,7 +529,7 @@
 }
 
 .hyperopt-stat {
-    background: #f9fafb;
+    background: var(--surface-hover);
     padding: 0.75rem 1rem;
     border-radius: 8px;
     text-align: center;
@@ -486,23 +539,23 @@
 .hyperopt-stat-value {
     font-weight: 700;
     font-size: 1.25rem;
-    color: #4f46e5;
+    color: var(--text-active);
 }
 
 .hyperopt-stat-label {
     font-size: 0.7rem;
-    color: #6b7280;
+    color: var(--text-secondary);
 }
 
 .hyperopt-progress-lg {
     height: 8px;
-    background: #e5e7eb;
+    background: var(--border);
     border-radius: 4px;
     overflow: hidden;
 }
 
 .hyperopt-progress-lg::-webkit-progress-bar {
-    background: #e5e7eb;
+    background: var(--border);
 }
 
 .hyperopt-progress-lg::-webkit-progress-value {
@@ -517,14 +570,14 @@
 
 .hyperopt-result-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1.25rem;
     margin-bottom: 1.25rem;
 }
 
 .hyperopt-result-panel {
-    background: white;
-    border: 1px solid #e5e7eb;
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1.25rem;
 }
@@ -535,7 +588,7 @@
 }
 
 .hyperopt-score {
-    background: #f0fdf4;
+    background: var(--surface-hover);
     padding: 0.75rem;
     border-radius: 6px;
     margin-bottom: 0.75rem;
@@ -543,12 +596,12 @@
 
 .hyperopt-score-value {
     font-weight: 700;
-    color: #059669;
+    color: var(--text-primary);
 }
 
 .hyperopt-score-note {
     font-size: 0.75rem;
-    color: #6b7280;
+    color: var(--text-secondary);
 }
 
 .hyperopt-params {
@@ -561,13 +614,13 @@
     display: flex;
     justify-content: space-between;
     padding: 0.3rem 0.5rem;
-    background: #f9fafb;
+    background: var(--surface-hover);
     border-radius: 4px;
     font-size: 0.8rem;
 }
 
 .hyperopt-param-key {
-    color: #6b7280;
+    color: var(--text-secondary);
 }
 
 .hyperopt-param-value {
@@ -575,13 +628,13 @@
 }
 
 .hyperopt-none {
-    color: #9ca3af;
+    color: var(--text-secondary);
     font-size: 0.8rem;
 }
 
 .hyperopt-train-panel {
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
+    background: var(--bg-active);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1.25rem;
     display: flex;
@@ -602,7 +655,7 @@
 
 .hyperopt-train-note {
     font-size: 0.8rem;
-    color: #6b7280;
+    color: var(--text-secondary);
     text-align: center;
 }
 
@@ -617,8 +670,8 @@
 }
 
 .hyperopt-history-card {
-    background: white;
-    border: 1px solid #e5e7eb;
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 1.25rem;
 }
@@ -629,15 +682,27 @@
 }
 
 .hyperopt-empty-state {
-    background: #f9fafb;
-    border: 1px solid #e5e7eb;
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
     border-radius: 12px;
     padding: 3rem;
     text-align: center;
-    color: #9ca3af;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
 }
 
 .hyperopt-empty-state-emoji {
     font-size: 3rem;
     margin-bottom: 0.5rem;
+}
+
+@media (max-width: 767px) {
+    .hyperopt-grid,
+    .hyperopt-result-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .hyperopt-empty-state {
+        padding: 1.5rem;
+    }
 }

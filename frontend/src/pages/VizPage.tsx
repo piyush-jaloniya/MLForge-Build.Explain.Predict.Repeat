@@ -4,6 +4,7 @@ import { useSessionStore, useUIStore } from '../store'
 import PlotlyChart from '../components/PlotlyChart'
 import DropdownSelect from '../components/DropdownSelect'
 import api from '../api/client'
+import { help, uploadHelp } from '../lib/optionHelp'
 import { cn } from '../lib/utils'
 import {
   BarChart3, Settings2, BoxSelect, ScatterChart,
@@ -13,12 +14,12 @@ import {
 type ChartType = 'histogram' | 'boxplot' | 'scatter' | 'correlation' | 'missing' | 'pairplot'
 
 const CHART_TYPES: { id: ChartType; label: string; icon: any; desc: string }[] = [
-  { id: 'histogram', label: 'Distribution', icon: BarChart3, desc: 'View single data variable distribution' },
-  { id: 'boxplot', label: 'Box Plot', icon: BoxSelect, desc: 'Identify outliers and quartiles' },
-  { id: 'scatter', label: 'Scatter Plot', icon: ScatterChart, desc: 'Analyze relationship between two variables' },
-  { id: 'correlation', label: 'Correlation', icon: TableProperties, desc: 'Heatmap of variable relationships' },
-  { id: 'pairplot', label: 'Pair Matrix', icon: LineChart, desc: 'Grid of scatter plots for all features' },
-  { id: 'missing', label: 'Missing Values', icon: SearchX, desc: 'Visual map of null values' },
+  { id: 'histogram', label: 'Distribution', icon: BarChart3, desc: 'See how values are distributed in one numeric column.' },
+  { id: 'boxplot', label: 'Box Plot', icon: BoxSelect, desc: 'See quartiles, spread, and possible outliers in a numeric column.' },
+  { id: 'scatter', label: 'Scatter Plot', icon: ScatterChart, desc: 'See how two variables are related, one point per row.' },
+  { id: 'correlation', label: 'Correlation', icon: TableProperties, desc: 'See the strength and direction of relationships between numeric columns.' },
+  { id: 'pairplot', label: 'Pair Matrix', icon: LineChart, desc: 'View several pairwise scatter plots at once.' },
+  { id: 'missing', label: 'Missing Values', icon: SearchX, desc: 'See where values are missing across rows and columns.' },
 ]
 
 export default function VizPage() {
@@ -40,7 +41,7 @@ export default function VizPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No dataset loaded</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Please upload a dataset to visualize its data patterns.</p>
-        <a href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <a {...help(uploadHelp)} href="/" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Upload Dataset
         </a>
       </div>
@@ -50,55 +51,45 @@ export default function VizPage() {
   const cols = session.column_names || []
   const sid = session.session_id
 
-  const fetchChart = async (type: ChartType, extraParams: Record<string, any> = {}) => {
-    const key = `${type}-${JSON.stringify(extraParams)}`
-    if (charts[key]) return
-    setLoading(l => ({ ...l, [key]: true }))
-    try {
-      const baseParams = { session_id: sid }
-      const allParams = {
-        ...baseParams,
-        ...Object.fromEntries(Object.entries(extraParams).filter(([, v]) => v !== '' && v != null))
-      }
-      const ENDPOINT_MAP: Record<ChartType, string> = {
-        histogram: '/api/viz/histogram',
-        boxplot: '/api/viz/boxplot',
-        scatter: '/api/viz/scatter',
-        correlation: '/api/viz/correlation-heatmap',
-        missing: '/api/viz/missing-values',
-        pairplot: '/api/viz/pairplot',
-      }
-      const res = await api.get(ENDPOINT_MAP[type], { params: allParams })
-      setCharts(c => ({ ...c, [key]: res.data.chart }))
-    } catch (e: any) {
-      notify('error', e?.response?.data?.detail || 'Chart generation failed')
-    } finally {
-      setLoading(l => ({ ...l, [key]: false }))
-    }
+  const primary = cols.includes(col1) ? col1 : cols[0]
+  const secondary = cols.includes(col2) ? col2 : cols[1]
+  const params = {
+    histogram: { column: primary, bins },
+    boxplot: { column: primary, group_by: col2 || undefined },
+    scatter: { x: primary, y: secondary, color: colorCol || undefined },
+    correlation: {},
+    missing: {},
+    pairplot: { color_col: colorCol || undefined },
+  }[activeChart]
+  const endpoints: Record<ChartType, string> = {
+    histogram: 'histogram',
+    boxplot: 'boxplot',
+    scatter: 'scatter',
+    correlation: 'correlation-heatmap',
+    missing: 'missing-values',
+    pairplot: 'pairplot',
   }
-
-  const currentKey = (() => {
-    if (activeChart === 'histogram') return `histogram-${JSON.stringify({ column: col1, bins })}`
-    if (activeChart === 'boxplot') return `boxplot-${JSON.stringify({ column: col1, group_by: col2 })}`
-    if (activeChart === 'scatter') return `scatter-${JSON.stringify({ x: col1, y: col2, color: colorCol })}`
-    if (activeChart === 'correlation') return `correlation-${JSON.stringify({})}`
-    if (activeChart === 'missing') return `missing-${JSON.stringify({})}`
-    if (activeChart === 'pairplot') return `pairplot-${JSON.stringify({ color_col: colorCol })}`
-    return ''
-  })()
-
+  const currentKey = JSON.stringify([sid, activeChart, params])
   const currentChart = charts[currentKey]
   const currentLoading = loading[currentKey]
+  const unavailable = activeChart === 'scatter' && (!primary || !secondary)
+    ? 'Choose both axes to render a scatter plot.'
+    : (activeChart === 'histogram' || activeChart === 'boxplot') && !primary
+      ? 'Choose a column to render this chart.'
+      : null
 
-  const handleGenerate = () => {
-    if (activeChart === 'histogram') fetchChart('histogram', { column: col1 || cols[0], bins })
-    else if (activeChart === 'boxplot') fetchChart('boxplot', { column: col1 || cols[0], group_by: col2 })
-    else if (activeChart === 'scatter') fetchChart('scatter', { x: col1 || cols[0], y: col2 || cols[1], color: colorCol })
-    else if (activeChart === 'correlation') fetchChart('correlation')
-    else if (activeChart === 'missing') fetchChart('missing')
-    else if (activeChart === 'pairplot') fetchChart('pairplot', { color_col: colorCol })
+  const handleGenerate = async () => {
+    if (currentLoading || currentChart || unavailable) return
+    setLoading(value => ({ ...value, [currentKey]: true }))
+    try {
+      const res = await api.get(`/api/viz/${endpoints[activeChart]}`, { params: { session_id: sid, ...params } })
+      setCharts(value => ({ ...value, [currentKey]: res.data.chart }))
+    } catch (error: any) {
+      notify('error', error?.response?.data?.detail || 'Chart generation failed')
+    } finally {
+      setLoading(value => ({ ...value, [currentKey]: false }))
+    }
   }
-
   return (
     <div className="p-6 md:p-10 max-w-7xl mx-auto space-y-6">
       <div className="mb-4">
@@ -128,7 +119,7 @@ export default function VizPage() {
                 return (
                   <button
                     key={t.id}
-                    onClick={() => setActiveChart(t.id)}
+                    {...help(t.desc)} onClick={() => setActiveChart(t.id)}
                     className={cn(
                       "p-3 rounded-xl flex flex-col gap-2 items-start text-left transition-all border",
                       isActive
@@ -162,8 +153,11 @@ export default function VizPage() {
                     value={col1}
                     onChange={setCol1}
                     ariaLabel={activeChart === 'scatter' ? 'X-Axis Column' : 'Primary Column'}
-                    placeholder="-- Autoselect --"
-                    options={[{ value: '', label: '-- Autoselect --' }, ...cols.map(c => ({ value: c, label: c }))]}
+                    description={activeChart === 'scatter' ? 'Choose the column to plot on the horizontal axis.' : 'Choose the numeric column to summarize.'}
+                    options={[
+                      { value: '', label: '-- Autoselect --', description: 'Use the first column in the dataset.' },
+                      ...cols.map(c => ({ value: c, label: c, description: activeChart === 'scatter' ? `Plot ${c} on the horizontal axis.` : `Show the distribution of ${c}.` })),
+                    ]}
                     buttonClassName="w-full"
                   />
                 </div>
@@ -178,7 +172,7 @@ export default function VizPage() {
                   <input
                     type="range" min={5} max={100} value={bins} onChange={e => setBins(+e.target.value)}
                     aria-label="Bin count"
-                    title="Bin count"
+                    {...help("Set how many intervals the histogram uses to group values.")}
                     className="w-full accent-brand-500"
                   />
                 </div>
@@ -194,8 +188,11 @@ export default function VizPage() {
                     value={col2}
                     onChange={setCol2}
                     ariaLabel={activeChart === 'scatter' ? 'Y-Axis Column' : 'Group By Column'}
-                    placeholder="-- None --"
-                    options={[{ value: '', label: '-- None --' }, ...cols.map(c => ({ value: c, label: c }))]}
+                    description={activeChart === 'scatter' ? 'Choose the column to plot on the vertical axis.' : 'Choose a column to make a separate box for each group.'}
+                    options={[
+                      { value: '', label: '-- None --', description: activeChart === 'scatter' ? 'Use the second column in the dataset.' : 'Show one box for all rows.' },
+                      ...cols.map(c => ({ value: c, label: c, description: activeChart === 'scatter' ? `Plot ${c} on the vertical axis.` : `Draw a separate box for each value of ${c}.` })),
+                    ]}
                     buttonClassName="w-full"
                   />
                 </div>
@@ -211,8 +208,11 @@ export default function VizPage() {
                     value={colorCol}
                     onChange={setColorCol}
                     ariaLabel="Color Grouping"
-                    placeholder="-- None --"
-                    options={[{ value: '', label: '-- None --' }, ...cols.map(c => ({ value: c, label: c }))]}
+                    description="Choose a column to color points by value."
+                    options={[
+                      { value: '', label: '-- None --', description: 'Use the chart’s default colors.' },
+                      ...cols.map(c => ({ value: c, label: c, description: `Color points by values in ${c}.` })),
+                    ]}
                     buttonClassName="w-full"
                   />
                 </div>
@@ -224,12 +224,13 @@ export default function VizPage() {
                 </div>
               )}
 
+              {unavailable && <p className="text-sm text-slate-500">{unavailable}</p>}
               <button
-                onClick={handleGenerate}
-                disabled={currentLoading}
+                {...help(currentLoading ? "The chart is being generated." : unavailable ?? "Build the selected chart with these settings.")} onClick={handleGenerate}
+                aria-disabled={currentLoading || !!unavailable}
                 className={cn(
                   "w-full py-3 px-4 rounded-xl font-bold flex items-center justify-center gap-2 transition-all mt-6 shadow-sm shadow-brand-500/20 active:scale-[0.98]",
-                  currentLoading
+                  (currentLoading || unavailable)
                     ? "bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed"
                     : "bg-brand-500 hover:bg-brand-600 border border-brand-400/50 text-white"
                 )}

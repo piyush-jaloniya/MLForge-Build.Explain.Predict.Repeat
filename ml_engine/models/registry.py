@@ -1,15 +1,14 @@
-"""
-ml_engine/models/registry.py
-In-session model registry. Maps run_id → ModelRecord.
-Thread-safe for BackgroundTask use.
-"""
+"""Persistent run metadata and a bounded cache of fitted estimators."""
 from __future__ import annotations
-import threading
-import time
-from dataclasses import dataclass, field
+
+from collections import OrderedDict
+from dataclasses import dataclass, field, fields
 from datetime import datetime
-from pathlib import Path
-from typing import Any, Dict, Optional
+from threading import RLock
+from typing import Any
+
+from backend.auth import owner_context
+from backend.db.state import list_state, read_state, write_state
 
 
 @dataclass
@@ -21,74 +20,106 @@ class ModelRecord:
     task_type: str
     feature_cols: list
     target_col: str
-    status: str = "queued"          # queued|running|complete|failed|cancelled
+    status: str = "queued"
     progress: float = 0.0
-    eta_seconds: Optional[float] = None
-    metrics: Dict[str, Any] = field(default_factory=dict)
-    cv_scores: Dict[str, list] = field(default_factory=dict)
-    params: Dict[str, Any] = field(default_factory=dict)
-    artifact_path: Optional[str] = None
-    mlflow_run_id: Optional[str] = None
-    error_message: Optional[str] = None
-    model_object: Any = None        # kept in-memory for fast prediction
+    eta_seconds: float | None = None
+    metrics: dict = field(default_factory=dict)
+    cv_scores: list = field(default_factory=list)
+    params: dict = field(default_factory=dict)
+    artifact_path: str | None = None
+    mlflow_run_id: str | None = None
+    error_message: str | None = None
+    model_object: Any = None
     started_at: datetime = field(default_factory=datetime.utcnow)
-    completed_at: Optional[datetime] = None
-    training_time_s: Optional[float] = None
-    class_label_map: Dict[str, str] = field(default_factory=dict)
+    completed_at: datetime | None = None
+    training_time_s: float | None = None
+    class_label_map: dict = field(default_factory=dict)
+    feature_types: dict = field(default_factory=dict)
+    dataset_id: str | None = None
+    evaluation_id: str | None = None
+    evaluation_path: str | None = None
+    tracking_error: str | None = None
+    owner: str = "local"
+
+
+def _serialize(rec):
+    result = {}
+    for item in fields(rec):
+        if item.name != "model_object":
+            value = getattr(rec, item.name)
+            result[item.name] = value.isoformat() if isinstance(value, datetime) else value
+    return result
+
+
+def _restore(payload):
+    values = payload.copy()
+    for key in ("started_at", "completed_at"):
+        if values[key]:
+            values[key] = datetime.fromisoformat(values[key])
+    return ModelRecord(**values)
 
 
 class ModelRegistry:
-    """
-    Thread-safe singleton registry for the current server process.
-    Limits in-memory model objects to MAX_LIVE_MODELS (LRU eviction).
-    Metadata is always kept; only the heavyweight model_object is evicted.
-    """
-
-    MAX_LIVE_MODELS = 20   # keep at most 20 model objects in RAM
+    MAX_LIVE_MODELS = 20
 
     def __init__(self):
-        self._store: Dict[str, ModelRecord] = {}
-        self._completion_order: list = []   # run_ids ordered by completion time (LRU)
-        self._lock = threading.Lock()
+        self._models = OrderedDict()
+        self._lock = RLock()
 
-    def register(self, record: ModelRecord) -> None:
+    def register(self, record):
+        record.owner = owner_context.get() or record.owner
+        self._write(record)
+
+    def _write(self, record):
+        write_state("run", record.run_id, record.owner, _serialize(record))
+
+    def get(self, run_id):
         with self._lock:
-            self._store[record.run_id] = record
+            payload = read_state("run", run_id, owner_context.get())
+            if payload is None:
+                return None
+            record = _restore(payload)
+            if run_id in self._models:
+                self._models.move_to_end(run_id)
+                record.model_object = self._models[run_id]
+            return record
 
-    def get(self, run_id: str) -> Optional[ModelRecord]:
+    def update(self, run_id, **changes):
         with self._lock:
-            return self._store.get(run_id)
+            rec = self.get(run_id)
+            if rec is None or rec.status == "cancelled":
+                return False
+            if changes.get("status") == "cancelled" and rec.status in {"complete", "failed"}:
+                return False
+            for key, value in changes.items():
+                setattr(rec, key, value)
+            self._write(rec)
+            if "model_object" in changes:
+                if rec.model_object is None:
+                    self._models.pop(run_id, None)
+                else:
+                    self._models[run_id] = rec.model_object
+                    self._models.move_to_end(run_id)
+                    if len(self._models) > self.MAX_LIVE_MODELS:
+                        self._models.popitem(last=False)
+            return True
 
-    def update(self, run_id: str, **kwargs) -> None:
+    def list_by_session(self, session_id):
+        return [
+            _restore(payload) for payload in list_state("run", owner_context.get())
+            if payload["session_id"] == session_id
+        ]
+
+    def recover_interrupted(self):
         with self._lock:
-            rec = self._store.get(run_id)
-            if rec:
-                for k, v in kwargs.items():
-                    setattr(rec, k, v)
-                # Track completion order for LRU eviction
-                if kwargs.get("status") == "complete" and run_id not in self._completion_order:
-                    self._completion_order.append(run_id)
-                    self._evict_if_needed()
-
-    def _evict_if_needed(self) -> None:
-        """Drop model_object from oldest completed runs when over limit. Lock must be held."""
-        live = [rid for rid in self._completion_order
-                if rid in self._store and self._store[rid].model_object is not None]
-        while len(live) > self.MAX_LIVE_MODELS:
-            oldest = live.pop(0)
-            if oldest in self._store:
-                self._store[oldest].model_object = None  # free RAM; artifact_path still usable
-            self._completion_order = [r for r in self._completion_order if r != oldest]
-
-    def list_by_session(self, session_id: str) -> list:
-        with self._lock:
-            return [r for r in self._store.values() if r.session_id == session_id]
-
-    def delete(self, run_id: str) -> None:
-        with self._lock:
-            self._store.pop(run_id, None)
-            self._completion_order = [r for r in self._completion_order if r != run_id]
+            self._models.clear()
+            for payload in list_state("run"):
+                if payload["status"] in {"queued", "running"}:
+                    rec = _restore(payload)
+                    rec.status = "failed"
+                    rec.completed_at = datetime.utcnow()
+                    rec.error_message = "The server restarted before training completed. Start a new run."
+                    self._write(rec)
 
 
-# Global singleton
 registry = ModelRegistry()

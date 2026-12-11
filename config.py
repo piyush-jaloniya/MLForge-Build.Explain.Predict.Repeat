@@ -4,6 +4,7 @@ Reads from environment variables / .env file.
 """
 from functools import lru_cache
 from pathlib import Path
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,7 +20,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_flash_model: str = "gemini-2.5-flash"
     gemini_pro_model: str = "gemini-2.5-pro"
-    gemini_max_context_bytes: int = 2048
+    gemini_max_context_bytes: int = Field(2048, ge=512, le=16384)
 
     # Database
     database_url: str = "sqlite:///./mlforge.db"
@@ -28,8 +29,15 @@ class Settings(BaseSettings):
     mlflow_tracking_uri: str = "sqlite:///./mlruns.db"
 
     # App
+    env: str = "development"
+    access_tokens: dict[str, SecretStr] = Field(default_factory=dict)
+    max_job_workers: int = Field(2, ge=1, le=8)
+    max_pending_jobs: int = Field(4, ge=0, le=32)
+    requests_per_minute: int = Field(240, ge=20, le=10000)
     secret_key: str = "dev_secret_key_change_in_prod"
-    upload_max_mb: int = 500
+    upload_max_mb: int = Field(64, ge=1, le=512)
+    upload_max_rows: int = Field(100000, ge=10, le=1000000)
+    upload_max_columns: int = Field(300, ge=2, le=5000)
     session_timeout_hours: int = 24
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
     experiments_dir: str = "./experiments"

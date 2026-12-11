@@ -18,7 +18,7 @@ CLASSIFICATION_ARMS = [
 
 REGRESSION_ARMS = [
     "random_forest", "gradient_boosting", "xgboost", "lightgbm",
-    "ridge", "lasso", "decision_tree", "knn",
+    "ridge", "svm", "decision_tree", "knn",
 ]
 
 # Prior beliefs: (alpha, beta) for Beta distribution (wins, losses)
@@ -41,7 +41,7 @@ _REGRESSION_PRIORS: Dict[str, Tuple[float, float]] = {
     "xgboost":           (9.0, 2.0),
     "lightgbm":          (9.0, 2.0),
     "ridge":             (6.5, 3.5),
-    "lasso":             (5.5, 4.5),
+    "svm":               (6.0, 4.0),
     "decision_tree":     (4.0, 6.0),
     "knn":               (5.0, 5.0),
 }
@@ -114,10 +114,12 @@ class ThompsonBandit:
                 adjustments["xgboost"][1],
             )
 
+        alpha, beta = self.alpha.copy(), self.beta.copy()
         for arm, (da, db) in adjustments.items():
-            if arm in self.alpha:
-                self.alpha[arm] = max(0.1, self.alpha[arm] + da)
-                self.beta[arm]  = max(0.1, self.beta[arm]  + db)
+            if arm in alpha:
+                alpha[arm] = max(0.1, alpha[arm] + da)
+                beta[arm] = max(0.1, beta[arm] + db)
+        return alpha, beta
 
     def sample(self) -> str:
         """Thompson sample: draw from each arm's Beta and return argmax."""
@@ -131,12 +133,12 @@ class ThompsonBandit:
                    n_categorical: int = 0, n_nulls: int = 0,
                    top_k: int = 3) -> List[Dict[str, Any]]:
         """Return top-k recommendations with confidence scores."""
-        self._adjust_for_data(n_rows, n_features, n_categorical, n_nulls)
+        adjusted_alpha, adjusted_beta = self._adjust_for_data(n_rows, n_features, n_categorical, n_nulls)
 
         # Monte Carlo Thompson sampling (1000 draws)
         counts: Dict[str, int] = {arm: 0 for arm in self.arms}
         for _ in range(1000):
-            winner = self.sample()
+            winner = max(self.arms, key=lambda arm: random.betavariate(adjusted_alpha[arm], adjusted_beta[arm]))
             counts[winner] += 1
 
         total = sum(counts.values())
@@ -144,8 +146,8 @@ class ThompsonBandit:
 
         recommendations = []
         for arm in ranked[:top_k]:
-            alpha = self.alpha[arm]
-            beta  = self.beta[arm]
+            alpha = adjusted_alpha[arm]
+            beta = adjusted_beta[arm]
             # Expected win rate
             expected = alpha / (alpha + beta)
             # Posterior std as uncertainty
@@ -208,13 +210,14 @@ def _get_rationale(model: str, n_rows: int, n_features: int,
     return base + (f" ({', '.join(extras)})" if extras else "")
 
 
-# ── Module-level singleton per session ─────────────────────────────────────
-
-_bandits: Dict[str, ThompsonBandit] = {}
-
-
 def get_bandit(session_id: str, task_type: str) -> ThompsonBandit:
-    key = f"{session_id}-{task_type}"
-    if key not in _bandits:
-        _bandits[key] = ThompsonBandit(task_type)
-    return _bandits[key]
+    # Completed persisted runs are the source of feedback. Session reopens do not replay
+    # updates into an already-mutated object, and the holdout never drives recommendations.
+    from ml_engine.models.registry import registry
+
+    bandit = ThompsonBandit(task_type)
+    for run in sorted(registry.list_by_session(session_id), key=lambda item: item.started_at):
+        if run.status == "complete" and run.task_type == task_type and run.cv_scores:
+            reward = sum(run.cv_scores) / len(run.cv_scores)
+            bandit.update(run.model_name, reward)
+    return bandit

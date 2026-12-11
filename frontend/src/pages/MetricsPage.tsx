@@ -1,16 +1,39 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { isAxiosError } from 'axios'
 import { useModelStore, useUIStore, useSessionStore } from '../store'
-import { getMetrics, exportModel } from '../api/client'
+import api, { exportModel, exportPowerBI, exportPowerBIEvaluation, getMetrics } from '../api/client'
 import PlotlyChart from '../components/PlotlyChart'
 import DropdownSelect from '../components/DropdownSelect'
-import api from '../api/client'
+import { downloadBlob } from '../lib/download'
+import { chooseRunHelp, explain, help, metricHelp, runOption, trainingHelp } from '../lib/optionHelp'
+import { formatMetric, primaryMetricKey } from '../lib/metricFormat'
 import { cn } from '../lib/utils'
 import {
   BarChart2, Download, Play, RefreshCw, Target,
   GitBranch, Activity, LayoutGrid
 } from 'lucide-react'
-import { useNavigate, Link } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+
+const exportsByFormat = {
+  model: {
+    request: exportModel, label: 'Export .pkl', preparing: 'Preparing model…',
+    helpText: 'Download the fitted model and preprocessing pipeline as a pickle file.',
+    prefix: 'model', extension: 'pkl', error: 'Could not download the fitted model.',
+  },
+  metrics: {
+    request: exportPowerBI, label: 'Power BI metrics CSV', preparing: 'Preparing CSV…',
+    helpText: 'Download the evaluation metrics as a CSV for Power BI or another analysis tool.',
+    prefix: 'metrics', extension: 'csv', error: 'Could not download the metrics CSV.',
+  },
+  evaluation: {
+    request: exportPowerBIEvaluation, label: 'Power BI evaluation ZIP', preparing: 'Preparing ZIP…',
+    helpText: 'Download the run summary, training fold scores, held-out predictions, and a Power BI import guide.',
+    prefix: 'powerbi_evaluation', extension: 'zip', error: 'Could not download the Power BI evaluation ZIP.',
+  },
+} as const
+
+type ExportFormat = keyof typeof exportsByFormat
 
 export default function MetricsPage() {
   const activeRunId = useModelStore(s => s.activeRunId)
@@ -22,55 +45,73 @@ export default function MetricsPage() {
   const session = useSessionStore(s => s.session)
 
   const [loading, setLoading] = useState(false)
-  const [cmChart, setCmChart] = useState<any>(null)
-  const [rocChart, setRocChart] = useState<any>(null)
-  const [fiChart, setFiChart] = useState<any>(null)
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  const [chartResult, setChartResult] = useState<{
+    runId: string
+    confusion: Record<string, unknown> | null
+    roc: Record<string, unknown> | null
+    importance: Record<string, unknown> | null
+  } | null>(null)
 
   const completedRuns = runs.filter(r => r.status === 'complete')
-  const runId = activeRunId || completedRuns[0]?.run_id
+  const runId = completedRuns.find(run => run.run_id === activeRunId)?.run_id ?? completedRuns[0]?.run_id
   const metrics = runId ? metricsMap[runId] : null
+  const currentCharts = chartResult?.runId === runId ? chartResult : null
+  const cmChart = currentCharts?.confusion
+  const rocChart = currentCharts?.roc
+  const fiChart = currentCharts?.importance
   const sid = session?.session_id
+  const primaryKey = primaryMetricKey(metrics?.task_type)
+  const primaryLabel = primaryKey === 'accuracy' ? 'accuracy' : 'R²'
+  const heldOut = metrics?.metrics[primaryKey]
+  const trainingTime = metrics?.training_time_s ?? metrics?.metrics.training_time_s
+  const folds = metrics?.cv_scores ?? []
+  const mean = folds.length ? folds.reduce((sum, score) => sum + score, 0) / folds.length : null
+  const deviation = mean == null ? null : Math.sqrt(folds.reduce((sum, score) => sum + (score - mean) ** 2, 0) / folds.length)
 
   useEffect(() => {
-    if (!runId) return
-    if (!metricsMap[runId]) {
-      setLoading(true)
-      getMetrics(runId)
-        .then(r => setMetrics(runId, r.data))
-        .catch(() => notify('error', 'Failed to load metrics'))
-        .finally(() => setLoading(false))
-    }
-    setCmChart(null); setRocChart(null); setFiChart(null)
-  }, [runId])
+    if (!runId || metrics) return
+    let current = true
+    setLoading(true)
+    getMetrics(runId)
+      .then(response => { if (current) setMetrics(runId, response.data) })
+      .catch(() => { if (current) notify('error', 'Failed to load metrics') })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [runId, metrics, setMetrics, notify])
 
   useEffect(() => {
     if (!runId || !metrics) return
+    let current = true
+    const loadChart = (path: string) => api.get<{ chart: Record<string, unknown> }>(`/api/viz/${path}/${runId}`, {
+      params: { session_id: sid },
+    }).then(response => response.data.chart).catch(() => null)
+    void Promise.all([
+      metrics.confusion_matrix ? loadChart('confusion-matrix') : null,
+      metrics.metrics.auc_roc != null ? loadChart('roc-curve') : null,
+      loadChart('feature-importance'),
+    ]).then(([confusion, roc, importance]) => {
+      if (current) setChartResult({ runId, confusion, roc, importance })
+    })
+    return () => { current = false }
+  }, [runId, metrics, sid])
 
-    setLoading(true)
-    Promise.allSettled([
-      metrics.confusion_matrix && !cmChart
-        ? api.get(`/api/viz/confusion-matrix/${runId}`).then(r => setCmChart(r.data.chart))
-        : Promise.resolve(),
-      metrics.metrics?.auc_roc != null && !rocChart
-        ? api.get(`/api/viz/roc-curve/${runId}`, sid ? { params: { session_id: sid } } : {}).then(r => setRocChart(r.data.chart))
-        : Promise.resolve(),
-      !fiChart
-        ? api.get(`/api/viz/feature-importance/${runId}`).then(r => setFiChart(r.data.chart))
-        : Promise.resolve()
-    ]).finally(() => setLoading(false))
-
-  }, [runId, !!metrics])
-
-  const handleExport = async () => {
-    if (!runId) return
+  const handleExport = async (format: ExportFormat) => {
+    if (!runId || exporting) return
+    setExporting(format)
+    const option = exportsByFormat[format]
     try {
-      const res = await exportModel(runId)
-      const url = URL.createObjectURL(new Blob([res.data]))
-      const a = document.createElement('a'); a.href = url
-      a.download = `model_${runId.slice(0, 8)}.pkl`; a.click()
-      URL.revokeObjectURL(url)
-      notify('success', 'Model exported successfully')
-    } catch { notify('error', 'Export failed') }
+      const { data } = await option.request(runId)
+      downloadBlob(data, `${option.prefix}_${runId.slice(0, 8)}.${option.extension}`)
+    } catch (error) {
+      if (format === 'evaluation' && isAxiosError(error) && error.response?.status === 409) {
+        notify('error', 'This run has no usable saved evaluation. Retrain it to export the evaluation ZIP.')
+      } else {
+        notify('error', option.error)
+      }
+    } finally {
+      setExporting(null)
+    }
   }
 
   if (!runId) {
@@ -81,7 +122,7 @@ export default function MetricsPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">No evaluation metrics available</h2>
         <p className="text-slate-500 mb-6 mt-1 text-sm">Train at least one model to see its metrics and charts here.</p>
-        <Link to="/train" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
+        <Link {...help(trainingHelp)} to="/train" className="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl font-medium transition-colors border border-transparent shadow-sm">
           Go to Training
         </Link>
       </div>
@@ -111,6 +152,9 @@ export default function MetricsPage() {
               <span className="flex items-center gap-1.5 px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded text-xs font-bold uppercase">
                 <Target size={12} /> {metrics.target_col}
               </span>
+              {typeof trainingTime === 'number' && (
+                <span className="text-sm text-muted">Training time {trainingTime.toFixed(2)} s</span>
+              )}
             </p>
           )}
         </div>
@@ -120,22 +164,36 @@ export default function MetricsPage() {
             value={runId}
             onChange={setActiveRun}
             ariaLabel="Select completed model run"
+            description="Choose a completed run to view its evaluation results."
+            disabledDescription={chooseRunHelp}
             icon={<GitBranch size={16} />}
             placeholder="No models"
             disabled={completedRuns.length === 0}
-            options={completedRuns.map(r => ({ value: r.run_id, label: r.model_name.replace(/_/g, ' ') }))}
+            options={completedRuns.map(run => runOption(run))}
             buttonClassName="min-w-[200px]"
           />
 
-          <button
-            onClick={handleExport}
-            className="flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-sm font-bold transition-all shadow-sm active:scale-95 border border-emerald-400"
-          >
-            <Download size={16} /> Export .pkl
-          </button>
+          {(Object.keys(exportsByFormat) as ExportFormat[]).map(format => {
+            const option = exportsByFormat[format]
+            return (
+              <button
+                key={format}
+                type="button"
+                {...help(option.helpText)}
+                disabled={exporting !== null}
+                onClick={() => void handleExport(format)}
+                className={cn(
+                  "flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold disabled:opacity-50",
+                  format === 'model' ? "border-emerald-400 bg-emerald-500 text-white hover:bg-emerald-600" : "border-border",
+                )}
+              >
+                <Download size={16} /> {exporting === format ? option.preparing : option.label}
+              </button>
+            )
+          })}
 
           <Link
-            to="/predict"
+            {...help("Open Predict with the current model run.")} to="/predict"
             className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-bold transition-all shadow-sm active:scale-95 border border-brand-400"
           >
             <Play size={16} fill="currentColor" /> Live Predict
@@ -152,33 +210,47 @@ export default function MetricsPage() {
         ) : metrics && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
 
-            {/* Core Metrics Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <section aria-label="Evaluation summary" className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-2xl border border-border bg-surface p-5" {...explain(metricHelp[primaryKey])}>
+                <h2 className="text-sm font-semibold text-muted">Held-out {primaryLabel}</h2>
+                <p className="mt-1 text-3xl font-extrabold">{formatMetric(primaryKey, typeof heldOut === 'number' ? heldOut : null)}</p>
+                <p className="mt-1 text-sm text-muted">Measured once on rows set aside from training.</p>
+              </div>
+              <div className="rounded-2xl border border-border bg-surface p-5" {...explain(metricHelp.cv)}>
+                <h2 className="text-sm font-semibold text-muted">Mean training cross-validation {primaryLabel}</h2>
+                <p className="mt-1 text-3xl font-extrabold">{formatMetric(primaryKey, mean)}</p>
+                <p className="mt-1 text-sm text-muted">{folds.length ? `Average across ${folds.length} folds within the training data.` : 'No fold scores were saved for this run.'}</p>
+              </div>
+            </section>
+
+            <section aria-labelledby="holdout-details">
+              <h2 id="holdout-details" className="mb-3 text-lg font-bold">Held-out metrics</h2>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {Object.entries(metrics.metrics)
-                .filter(([, v]) => typeof v === 'number')
-                .slice(0, 8)
+                .filter(([key, value]) => key !== primaryKey && key !== 'training_time_s' && typeof value === 'number')
                 .map(([k, v]) => (
-                  <div key={k} className="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-center relative overflow-hidden group hover:border-brand-500/50 hover:shadow-md transition-all">
+                  <div key={k} {...explain(metricHelp[k] ?? `Held-out ${k.replace(/_/g, " ")} score.`)} className="bg-surface border border-border rounded-2xl p-5 flex flex-col justify-center relative overflow-hidden group hover:border-brand-500/50 hover:shadow-md transition-all">
                     <div className="absolute top-0 right-0 p-4 opacity-[0.03] group-hover:opacity-10 transition-opacity">
                       <Activity size={48} className="text-brand-500" />
                     </div>
                     <div className="relative z-10">
                       <div className="text-3xl font-extrabold text-foreground tracking-tight mb-1">
-                        {formatMetric(v as number)}
+                        {formatMetric(k, v as number)}
                       </div>
                       <div className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{k.replace(/_/g, ' ')}</div>
                     </div>
                   </div>
                 ))
               }
-            </div>
+              </div>
+            </section>
 
             {/* Charts Layout */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
               {cmChart && (
                 <div className="bg-surface border border-border rounded-3xl p-5 shadow-sm overflow-hidden flex flex-col min-h-[400px]">
-                  <h3 className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
+                  <h3 {...explain(metricHelp.confusion)} className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
                     <LayoutGrid size={16} className="text-brand-500" /> Confusion Matrix
                   </h3>
                   <div className="flex-1 w-full bg-surface-hover/30 rounded-xl relative">
@@ -189,7 +261,7 @@ export default function MetricsPage() {
 
               {rocChart && (
                 <div className="bg-surface border border-border rounded-3xl p-5 shadow-sm overflow-hidden flex flex-col min-h-[400px]">
-                  <h3 className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
+                  <h3 {...explain(metricHelp.roc)} className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
                     <Activity size={16} className="text-brand-500" /> ROC Curve
                   </h3>
                   <div className="flex-1 w-full bg-surface-hover/30 rounded-xl relative">
@@ -200,7 +272,7 @@ export default function MetricsPage() {
 
               {fiChart && (
                 <div className={cn("bg-surface border border-border rounded-3xl p-5 shadow-sm overflow-hidden flex flex-col min-h-[400px]", (rocChart && cmChart) ? "lg:col-span-2" : "lg:col-span-1")}>
-                  <h3 className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
+                  <h3 {...explain(metricHelp.importance)} className="font-bold text-sm tracking-widest uppercase text-foreground mb-4 flex items-center gap-2">
                     <BarChart2 size={16} className="text-brand-500" /> Feature Importance
                   </h3>
                   <div className="flex-1 w-full bg-surface-hover/30 rounded-xl relative">
@@ -213,39 +285,33 @@ export default function MetricsPage() {
             {/* Additional Insights */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-              {metrics.cv_scores?.length > 0 && (
+              {mean != null && deviation != null && (
                 <div className="bg-surface border border-border rounded-3xl p-6 shadow-sm">
-                  <h3 className="font-bold text-sm tracking-widest uppercase text-foreground mb-6 flex items-center gap-2">
+                  <h3 {...explain(metricHelp.cv)} className="font-bold text-sm tracking-widest uppercase text-foreground mb-6 flex items-center gap-2">
                     <Activity size={16} className="text-emerald-500" /> Cross-Validation Scores
                   </h3>
                   <div className="space-y-4">
-                    {metrics.cv_scores.map((score, i) => (
-                      <div key={i} className="flex items-center gap-4">
+                    {folds.map((score, i) => (
+                      <div {...explain(`Validation score for fold ${i + 1} of the training data.`)} key={i} className="flex items-center gap-4">
                         <span className="text-xs font-bold text-slate-500 w-14 tracking-wider uppercase">Fold {i + 1}</span>
                         <div className="flex-1 h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                           <motion.div
                             initial={{ width: 0 }}
-                            animate={{ width: `${score * 100}%` }}
+                            animate={{ width: `${Math.max(0, Math.min(100, score * 100))}%` }}
                             transition={{ duration: 1, delay: i * 0.1 }}
                             className="h-full bg-emerald-500 rounded-full"
                           />
                         </div>
-                        <span className="text-sm font-bold text-foreground w-12 text-right">{(score * 100).toFixed(1)}%</span>
+                        <span className="text-sm font-bold text-foreground w-12 text-right">{formatMetric(primaryKey, score)}</span>
                       </div>
                     ))}
 
-                    {(() => {
-                      const mean = metrics.cv_scores.reduce((a, b) => a + b, 0) / metrics.cv_scores.length
-                      const std = Math.sqrt(metrics.cv_scores.reduce((a, v) => a + (v - mean) ** 2, 0) / metrics.cv_scores.length)
-                      return (
-                        <div className="pt-5 mt-5 border-t border-border flex items-center justify-between">
-                          <span className="text-xs font-bold tracking-widest uppercase text-slate-500">Validation Variance</span>
-                          <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-500/20 shadow-inner">
-                            Mean: {(mean * 100).toFixed(2)}% ± {(std * 100).toFixed(2)}%
-                          </span>
-                        </div>
-                      )
-                    })()}
+                    <div {...explain("The mean fold score plus or minus one standard deviation.")} className="pt-5 mt-5 border-t border-border flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase text-muted">Mean ± standard deviation</span>
+                      <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                        {formatMetric(primaryKey, mean)} ± {formatMetric(primaryKey, deviation)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -256,10 +322,4 @@ export default function MetricsPage() {
       </AnimatePresence>
     </div>
   )
-}
-
-function formatMetric(v: number) {
-  if (v >= 0 && v <= 1) return (v * 100).toFixed(1) + '%'
-  if (Math.abs(v) > 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 })
-  return v.toFixed(4)
 }

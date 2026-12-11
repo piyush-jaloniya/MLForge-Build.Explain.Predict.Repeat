@@ -177,18 +177,21 @@ def shap_waterfall_chart(local_shap: Dict[str, float], expected_value: float,
     sorted_shap = dict(sorted(local_shap.items(), key=lambda x: abs(x[1]), reverse=True))
     features = list(sorted_shap.keys())[:12]
     values = [sorted_shap[f] for f in features]
-    colors = ["#4f46e5" if v > 0 else "#dc2626" for v in values]
+    if len(sorted_shap) > len(features):
+        features.append("Other features")
+        values.append(sum(list(sorted_shap.values())[12:]))
     fig = go.Figure(go.Waterfall(
         name="SHAP", orientation="h",
-        y=features, x=values,
+        y=["Baseline", *features, "Explained output"], x=[expected_value, *values, 0],
+        measure=["absolute", *(["relative"] * len(features)), "total"],
         connector={"line": {"color": "rgb(63, 63, 63)"}},
         decreasing={"marker": {"color": "#dc2626"}},
         increasing={"marker": {"color": "#4f46e5"}},
         totals={"marker": {"color": "#059669"}},
     ))
     fig.update_layout(
-        title=f"SHAP Waterfall (base={expected_value:.4f}  pred={prediction:.4f})",
-        template="plotly_white", xaxis_title="SHAP contribution",
+        title=f"SHAP Waterfall (explained output={prediction:.4f})",
+        template="plotly_white", xaxis_title="Model output on the explainer’s scale",
         height=max(350, len(features) * 30),
     )
     return _fig_to_dict(fig)

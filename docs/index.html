@@ -14,7 +14,8 @@
     <nav class="shell nav" aria-label="Main navigation">
       <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">⌁</span> MLForge</a>
       <div class="nav-links">
-        <a href="#workflow">Workflow</a>
+        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
         <a href="#iris">Iris example</a>
         <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat">GitHub <span aria-hidden="true">↗</span></a>
       </div>
@@ -55,6 +56,18 @@
       </div>
     </section>
 
+    <section id="overview" class="shell section divided" aria-labelledby="overview-title">
+      <div class="section-intro">
+        <p class="eyebrow">Project overview</p>
+        <h2 id="overview-title">A no-code workspace for supervised learning</h2>
+        <p>MLForge is for students and analysts who need to turn a structured dataset into a reproducible classification or regression experiment. The same workspace lets you inspect data quality, compare models, explain the result, and reuse the fitted model on new rows.</p>
+      </div>
+      <div class="prose-grid">
+        <article><h3>Classification</h3><p>Predict a category, such as Iris species or a support request type, from tabular measurements and attributes.</p></article>
+        <article><h3>Regression</h3><p>Estimate a numeric target, such as a home price, and inspect where prediction errors are largest.</p></article>
+      </div>
+    </section>
+
     <section id="workflow" class="shell section" aria-labelledby="workflow-title">
       <div class="section-intro">
         <p class="eyebrow">The workflow</p>
@@ -66,6 +79,70 @@
         <li><h3>Explain results</h3><p>Inspect SHAP and permutation importance. Review a run’s metrics in Auto Report, with optional Gemini assistance.</p></li>
         <li><h3>Predict and export</h3><p>Score a single row or a batch with the saved pipeline. Download the fitted model or export the held-out evaluation for Power BI.</p></li>
       </ol>
+    </section>
+
+    <section id="features" class="shell section divided" aria-labelledby="features-title">
+      <div class="section-intro">
+        <p class="eyebrow">Inside the application</p>
+        <h2 id="features-title">What each tab does</h2>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-group">
+          <h3>Data preparation</h3>
+          <dl>
+            <div><dt>Upload</dt><dd>Import CSV, Excel, JSON, or Parquet, or load a bundled sample. Review the dimensions and preview the rows before setting up an experiment.</dd></div>
+            <div><dt>Data Quality</dt><dd>Inspect missing values, duplicates, column types, and flagged issues. Use per-column summaries to decide what needs cleaning.</dd></div>
+            <div><dt>Visualize</dt><dd>Explore distributions and relationships with histograms, box plots, scatter plots, correlation heatmaps, missing-value plots, and pair plots.</dd></div>
+            <div><dt>Preprocess</dt><dd>Choose a target and raw input columns. Preview imputation, scaling, encoding, and row filters. Replay, undo, or reset your recipe as you explore.</dd></div>
+          </dl>
+        </article>
+        <article class="feature-group">
+          <h3>Model experiments</h3>
+          <dl>
+            <div><dt>RL Advisor</dt><dd>A Thompson-sampling bandit ranks candidate algorithms using dataset characteristics and evidence from the workspace’s completed training runs. The training-side CV results inform the recommendations.</dd></div>
+            <div><dt>Train</dt><dd>Select classification or regression, an algorithm, and a random, chronological, or group-based split. Follow runs in the training tracker.</dd></div>
+            <div><dt>Hyperopt</dt><dd>Search supported algorithms’ parameters with Optuna. Review the trial history and train with the best settings on the same dataset and recipe.</dd></div>
+            <div><dt>Compare</dt><dd>Compare eligible runs evaluated on the same data version, target, and held-out rows. Use CV to select a model and the holdout to assess its final performance.</dd></div>
+          </dl>
+        </article>
+        <article class="feature-group">
+          <h3>Evaluation and prediction</h3>
+          <dl>
+            <div><dt>Metrics</dt><dd>Review fold-by-fold CV and held-out results. Classification includes a confusion matrix and ROC and precision-recall curves where applicable. Regression includes residuals and actual-versus-predicted plots.</dd></div>
+            <div><dt>Explain (XAI)</dt><dd>Inspect global SHAP and permutation importance. Use class-specific SHAP plots and a row waterfall to see how inputs contributed to a particular prediction.</dd></div>
+            <div><dt>Predict</dt><dd>Score a single raw row, a CSV batch, or example rows. Inputs use the original feature names and go through the saved preprocessing pipeline.</dd></div>
+          </dl>
+        </article>
+        <article class="feature-group">
+          <h3>Reports and assistance</h3>
+          <dl>
+            <div><dt>Auto Report</dt><dd>Generate a Markdown report from recorded split details and run metrics. It separates training CV from held-out results. Optional Gemini assistance prioritizes suggested checks from recorded context.</dd></div>
+            <div><dt>AI Assistant</dt><dd>Ask contextual questions about a dataset, model, or workflow. Metrics Interpretation uses saved results. Chat and other Gemini-assisted features depend on server configuration.</dd></div>
+            <div><dt>Option help</dt><dd>Short explanations are available on hover or keyboard focus. On touch screens, enable Help and tap an option. Model choices have individual descriptions.</dd></div>
+          </dl>
+        </article>
+      </div>
+    </section>
+
+    <section id="models" class="shell section divided" aria-labelledby="models-title">
+      <div class="section-intro">
+        <p class="eyebrow">Algorithms and evaluation</p>
+        <h2 id="models-title">Ten model choices for tabular data</h2>
+        <p>MLForge supports binary and multiclass classification as well as regression.</p>
+      </div>
+      <table class="detail-table">
+        <caption>Models by supported task</caption>
+        <thead><tr><th scope="col">Task</th><th scope="col">Algorithms</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Classification and regression</th><td>Random Forest, Gradient Boosting, XGBoost, LightGBM, Support Vector Machine (SVC or SVR), Decision Tree, K-Nearest Neighbours</td></tr>
+          <tr><th scope="row">Classification only</th><td>Logistic Regression, Gaussian Naive Bayes</td></tr>
+          <tr><th scope="row">Regression only</th><td>Ridge Regression</td></tr>
+        </tbody>
+      </table>
+      <div class="prose-grid">
+        <article><h3>Choose a split that reflects the problem</h3><p>Use a random split for independent rows, a chronological split when order matters, or a grouped split to keep related rows together, such as repeated measurements from one subject.</p></article>
+        <article><h3>Keep the holdout separate</h3><p>MLForge fits preprocessing inside each CV fold and tunes on the training partition. After refitting on the training rows, it evaluates on the holdout. Accuracy and R² are the training CV scores for classification and regression, respectively.</p></article>
+      </div>
     </section>
 
     <section id="iris" class="example" aria-labelledby="iris-title">
@@ -87,20 +164,71 @@
           </dl>
           <p>Result from the documented Iris run.</p>
         </div>
+        <div class="iris-steps">
+          <h3>Walk through the example</h3>
+          <ol>
+            <li>Load the bundled Iris dataset. Choose species as the target and all four numeric measurements as features.</li>
+            <li>Train a Random Forest with 100 trees and a stratified 80/20 split. Keep the recipe empty to reproduce the documented baseline.</li>
+            <li>Open Metrics to see held-out accuracy and a separate set of training CV scores. In Explain, examine the global importance chart and an individual flower’s SHAP contributions.</li>
+            <li>Enter a row using the raw measurements in Predict, then open the evaluation ZIP in Power BI to compare actual and predicted species.</li>
+          </ol>
+          <p>Download the <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/blob/main/data/samples/iris.csv">bundled Iris data</a> or see the <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat#iris-classification-example">exact reproduction code</a>.</p>
+        </div>
       </div>
     </section>
 
-    <section class="shell section source" aria-labelledby="source-title">
-      <div>
-        <p class="eyebrow">Under the hood</p>
-        <h2 id="source-title">Explore the implementation</h2>
-        <p>React and TypeScript power the interface. FastAPI runs the backend, with scikit-learn pipelines and MLflow tracking.</p>
+    <section id="exports" class="shell section divided" aria-labelledby="exports-title">
+      <div class="section-intro">
+        <p class="eyebrow">Take the results with you</p>
+        <h2 id="exports-title">Export a model or build a Power BI dashboard</h2>
+        <p>Metrics offers a one-row summary CSV, a full Power BI evaluation ZIP, and a pickle containing the fitted preprocessing pipeline, model, raw input schema, and label mapping.</p>
       </div>
-      <ul class="source-links">
-        <li><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/blob/main/ml_engine/models/trainer.py">Training pipeline <span aria-hidden="true">↗</span></a></li>
-        <li><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/blob/main/ml_engine/evaluation/explainability.py">SHAP and explainability <span aria-hidden="true">↗</span></a></li>
-        <li><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat#evaluate-a-run-in-power-bi">Power BI export guide <span aria-hidden="true">↗</span></a></li>
-      </ul>
+      <table class="detail-table">
+        <caption>Inside the Power BI evaluation ZIP</caption>
+        <thead><tr><th scope="col">File</th><th scope="col">Contents</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>runs.csv</code></th><td>One record for the run with its split, dataset, row counts, and held-out metrics.</td></tr>
+          <tr><th scope="row"><code>cv_folds.csv</code></th><td>One score for each training cross-validation fold.</td></tr>
+          <tr><th scope="row"><code>predictions.csv</code></th><td>One row per held-out example with the actual and predicted result.</td></tr>
+          <tr><th scope="row"><code>class_probabilities.csv</code></th><td>One row per held-out example and class, when the classifier supplies probabilities.</td></tr>
+          <tr><th scope="row"><code>POWER_BI_GUIDE.txt</code></th><td>Import settings, column types, relationships, and steps for building classification and regression visuals.</td></tr>
+        </tbody>
+      </table>
+      <p class="section-note">In Power BI, connect the run to folds and predictions by <code>run_id</code>. Connect predictions to probabilities by <code>prediction_key</code> when that table is available. <a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/blob/main/ml_engine/evaluation/powerbi_import_guide.txt">Read the full import guide</a>.</p>
+    </section>
+
+    <section id="architecture" class="example" aria-labelledby="architecture-title">
+      <div class="shell section">
+        <div class="section-intro">
+          <p class="eyebrow">Under the hood</p>
+          <h2 id="architecture-title">How a run moves through MLForge</h2>
+          <p>The browser configures the experiment. A FastAPI worker trains the model, saves the results, and reloads the pipeline for later predictions.</p>
+        </div>
+        <ol class="architecture-flow">
+          <li><h3>React interface</h3><p>TypeScript, Vite, Tailwind CSS, and Plotly provide the workspace, interactive charts, and progress views.</p><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/tree/main/frontend/src">Frontend source</a></li>
+          <li><h3>FastAPI and job queue</h3><p>API routes validate input and schedule training or tuning in a bounded worker pool. Named reviewer tokens isolate shared workspaces.</p><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/tree/main/backend">Backend source</a></li>
+          <li><h3>Machine learning engine</h3><p>pandas handles tabular data. scikit-learn pipelines work with scikit-learn, XGBoost, and LightGBM estimators. Optuna tunes models and SHAP explains them.</p><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/tree/main/ml_engine">ML engine source</a></li>
+          <li><h3>Run storage and tracking</h3><p>SQLite stores metadata by default. Parquet datasets and model artifacts are stored on disk. The saved holdout is separate from the downloadable model. MLflow tracks experiments separately.</p><a href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat#configuration-and-shared-use">Storage and configuration</a></li>
+        </ol>
+      </div>
+    </section>
+    <section id="setup" class="shell section" aria-labelledby="setup-title">
+      <div class="section-intro">
+        <p class="eyebrow">Run and inspect the project</p>
+        <h2 id="setup-title">Try the workbench locally</h2>
+        <p>Clone the repository and run the development stack with Docker Compose. Then open <code>http://localhost:5173</code> and choose <strong>Iris Classification</strong>. The README also gives a Python and Node.js setup.</p>
+      </div>
+      <pre class="setup-code"><code>git clone https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat.git
+cd MLForge-Build.Explain.Predict.Repeat
+docker compose up --build</code></pre>
+      <div class="prose-grid">
+        <article><h3>What the checks cover</h3><p>GitHub Actions runs the backend regression suite, checks Python dependencies, type-checks the frontend, and builds it. Tests cover training-only preprocessing, saved pipeline reload, tuning, exports, and workspace isolation.</p></article>
+        <article><h3>Scope and roadmap</h3><p>The current app handles supervised tabular classification and regression using one API process. Deep learning, forecasting, collaborative projects, distributed training jobs, and managed model serving are planned areas.</p></article>
+      </div>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat#quick-start">Full setup instructions <span aria-hidden="true">↗</span></a>
+        <a class="button secondary" href="https://github.com/piyush-jaloniya/MLForge-Build.Explain.Predict.Repeat/actions">GitHub Actions <span aria-hidden="true">↗</span></a>
+      </div>
     </section>
   </main>
 
